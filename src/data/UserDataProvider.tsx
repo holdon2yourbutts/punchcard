@@ -5,7 +5,8 @@ import { PAY_CODES } from '../engine/payCodes';
 import { getPayPeriod, shiftPayPeriod } from '../engine/payPeriod';
 import type { RateChange } from '../engine/rates';
 import { resolveSchedules, type ScheduleSet } from '../engine/schedule';
-import { saveRates, saveSchedules, watchRates, watchSchedules } from './store';
+import { saveRates, saveSchedules, saveTax, watchProfile, watchSchedules } from './store';
+import type { TaxSettings } from '../engine/taxes';
 import { useLiveDays } from './useLiveDays';
 import { UserDataContext, type UserData } from './userData';
 
@@ -18,6 +19,7 @@ function dayWindow(today: string) {
 /** Keeps the user's rates, schedules and nearby days live (from the device copy first, then the server). */
 export function UserDataProvider({ uid, children }: { uid: string; children: ReactNode }) {
   const [rates, setRates] = useState<RateChange[] | null>(null);
+  const [tax, setTax] = useState<TaxSettings | null>(null);
   const [scheduleSet, setScheduleSet] = useState<ScheduleSet | null>(null);
   const [error, setError] = useState('');
   const today = localToday();
@@ -29,7 +31,14 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
       console.error(e);
       setError("Couldn't load your settings. Check your connection, and that the Firestore rules are published.");
     };
-    const stopRates = watchRates(uid, setRates, fail);
+    const stopRates = watchProfile(
+      uid,
+      (p) => {
+        setRates(p.rates);
+        setTax(p.tax);
+      },
+      fail,
+    );
     const stopSchedules = watchSchedules(uid, setScheduleSet, fail);
     return () => {
       stopRates();
@@ -47,10 +56,12 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
       schedules,
       env: { schedules, rates, today, ctx: { codes: PAY_CODES, rules: DEFAULT_RULES, lunch: DEFAULT_LUNCH } },
       window: { ...live, ...range },
+      tax,
       saveRates: (r) => saveRates(uid, r),
+      saveTax: (t) => saveTax(uid, t),
       saveScheduleSet: (s) => saveSchedules(uid, s),
     };
-  }, [uid, rates, scheduleSet, today, live, range]);
+  }, [uid, rates, tax, scheduleSet, today, live, range]);
 
   if (!value) return error ? <p className="warn">{error}</p> : <p className="muted">Loading…</p>;
   return <UserDataContext.Provider value={value}>{children}</UserDataContext.Provider>;

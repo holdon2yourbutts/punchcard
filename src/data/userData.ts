@@ -3,6 +3,7 @@ import type { DayEnv } from '../engine/period';
 import type { RateChange } from '../engine/rates';
 import type { ResolvedSchedule, ScheduleSet } from '../engine/schedule';
 import type { LiveDays } from './useLiveDays';
+import type { TaxSettings } from '../engine/taxes';
 
 export interface UserData {
   uid: string;
@@ -14,7 +15,10 @@ export interface UserData {
   env: DayEnv;
   /** Saved days from the previous pay period through the next, kept live so those screens open instantly. */
   window: LiveDays & { start: string; end: string };
+  /** null until set up in Settings; take-home pay is shown only once it is. */
+  tax: TaxSettings | null;
   saveRates: (rates: RateChange[]) => Promise<void>;
+  saveTax: (tax: TaxSettings) => Promise<void>;
   saveScheduleSet: (set: ScheduleSet) => Promise<void>;
 }
 

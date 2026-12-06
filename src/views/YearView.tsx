@@ -2,16 +2,18 @@ import { useMemo } from 'react';
 import { parseDate } from '../engine/dates';
 import { payPeriodsPaidIn } from '../engine/payPeriod';
 import { summarize } from '../engine/period';
+import { paychecksTaxes, type TaxResult } from '../engine/taxes';
 import { usePaychecks } from '../data/usePaychecks';
 import { useUserData } from '../data/userData';
 import { fmtDate, fmtPeriod, money } from '../ui/format';
 import { PayBreakdown, VsScheduled } from '../ui/PaySummary';
 import { href } from '../ui/route';
 import TotalsTable from '../ui/TotalsTable';
+import { MissingTablesWarning } from '../ui/TaxBreakdown';
 
 /** Year-to-date totals, grouped by pay date (how payroll and the W-2 count them). */
 export default function YearView({ year: yearParam }: { year?: number }) {
-  const { env } = useUserData();
+  const { env, tax } = useUserData();
   const year = yearParam ?? parseDate(env.today)[0];
   const periods = useMemo(() => payPeriodsPaidIn(year), [year]);
   const { paychecks, error } = usePaychecks(periods[0].start, periods.length);
@@ -19,6 +21,11 @@ export default function YearView({ year: yearParam }: { year?: number }) {
   const paid = useMemo(() => paychecks?.filter((c) => c.payDate <= env.today) ?? [], [paychecks, env.today]);
   const ytd = useMemo(() => summarize(paid.flatMap((c) => c.days)), [paid]);
   const whole = useMemo(() => summarize(paychecks?.flatMap((c) => c.days) ?? []), [paychecks]);
+
+  // Take-home per paycheck, in pay-date order so Social Security stops at the wage base.
+  const takeHome = useMemo(() => (tax && paychecks ? paychecksTaxes(paychecks.map((c) => c.summary.gross), tax, year) : null), [tax, paychecks, year]);
+  const paidTakeHome = takeHome?.slice(0, paid.length) ?? [];
+  const sum = (xs: TaxResult[], key: 'net' | 'totalTaxes') => xs.reduce((s, r) => s + r[key], 0);
 
   return (
     <section className="card">
@@ -37,6 +44,13 @@ export default function YearView({ year: yearParam }: { year?: number }) {
           <p className="muted small">
             {paid.length} paycheck{paid.length === 1 ? '' : 's'} · {ytd.paidHours.toFixed(1)} paid hrs · {ytd.otHours.toFixed(1)} OT hrs
           </p>
+          {takeHome?.some((r) => r.tablesYear !== r.year) && <MissingTablesWarning year={year} using={takeHome[0].tablesYear} />}
+          {takeHome && (
+            <p className="small">
+              <strong>{money(sum(paidTakeHome, 'net'))}</strong> take-home · <span className="muted">{money(sum(paidTakeHome, 'totalTaxes'))} taxes</span>
+              <span className="muted"> · whole year ≈ {money(sum(takeHome, 'net'))} take-home</span>
+            </p>
+          )}
 
           <h3>Whole year</h3>
           <p className="muted small"><strong className="fg">{money(whole.gross)}</strong> actual + projected · <VsScheduled s={whole} /></p>
@@ -44,7 +58,7 @@ export default function YearView({ year: yearParam }: { year?: number }) {
 
           <h3>Paychecks</h3>
           <ul className="daylist">
-            {paychecks.map((c) => (
+            {paychecks.map((c, i) => (
               <li key={c.period.start} className={c.payDate > env.today ? 'off' : ''}>
                 <a href={href({ view: 'pay', period: c.period.start })}>
                   <span className="dl-main">
@@ -57,7 +71,8 @@ export default function YearView({ year: yearParam }: { year?: number }) {
                   <span className="dl-pay">
                     <span>{money(c.summary.gross)}</span>
                     <span className="muted small">
-                      {c.summary.paidHours.toFixed(1)} h{c.summary.scheduledGross > 0 && ` · sched ${money(c.summary.scheduledGross)}`}
+                      {takeHome ? `${money(takeHome[i].net)} net` : `${c.summary.paidHours.toFixed(1)} h`}
+                      {c.summary.scheduledGross > 0 && ` · sched ${money(c.summary.scheduledGross)}`}
                     </span>
                   </span>
                 </a>

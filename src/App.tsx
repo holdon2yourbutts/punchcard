@@ -9,6 +9,7 @@ import DayView from './views/DayView';
 import SchedulesView from './views/SchedulesView';
 import YearView from './views/YearView';
 import SettingsView from './views/SettingsView';
+import TaxSettingsView from './views/TaxSettingsView';
 import './App.css';
 
 export default function App() {
@@ -41,7 +42,7 @@ function Screen({ route }: { route: Route }) {
     case 'day': return <DayView key={route.date ?? 'today'} date={route.date} />;
     case 'schedules': return <SchedulesView />;
     case 'year': return <YearView year={route.year} />;
-    case 'settings': return <SettingsView />;
+    case 'settings': return <><SettingsView /><TaxSettingsView /></>;
     default: return <PayView period={route.period} />;
   }
 }

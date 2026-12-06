@@ -54,6 +54,15 @@ Everything a user owns lives under `users/{uid}`, and the rules allow only that 
 - **Year**: totals by pay date (how payroll and the W-2 count them, so Dec 16–31 counts toward the next year): paid so far, projected for the year, every paycheck, and totals by pay code.
 - **Settings**: base rate history. A raise applies from its date on.
 
+## Take-home pay (`src/engine/taxes.ts`)
+Worked out in the app, with no outside API or key, from the W-4, DE 4 and deductions entered in Settings:
+- **Federal:** IRS Pub 15-T percentage method (annualized, 2020+ W-4) with the 2026 brackets (Rev. Proc. 2025-32).
+- **California:** EDD 2026 Method B, annual payroll period, prorated.
+- **Payroll taxes:** Social Security 6.2% up to the $184,500 wage base (tracked across the year on the Year screen), Medicare 1.45%, CA SDI 1.3% (imputed income excluded).
+- **Deductions:** pre-tax deductions lower every tax; retirement (401k) lowers income tax only; after-tax deductions come out last.
+- **Checked against a real payslip:** the tests reproduce a real 2026 payslip to the penny.
+- **Other years:** only 2026 tables are built in. Later years use them and show "2026 tax tables" until updated.
+
 ## Pay periods (`src/engine/payPeriod.ts`, `src/engine/period.ts`)
 - Periods are the 1st–15th (paid the 20th) and the 16th–end of month (paid the 5th of the next month). A pay date on a weekend or a Federal Reserve bank holiday moves to the business day before.
 - Periods are calculated with the day before them, so OT on a 1st day off at the end of one period carries into a 2nd day off at the start of the next.

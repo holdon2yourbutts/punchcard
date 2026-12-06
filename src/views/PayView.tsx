@@ -1,4 +1,7 @@
+import { parseDate } from '../engine/dates';
 import { getPayPeriod, nextPaycheckPeriod, shiftPayPeriod } from '../engine/payPeriod';
+import { paycheckTaxes } from '../engine/taxes';
+import TaxBreakdown from '../ui/TaxBreakdown';
 import { usePaychecks } from '../data/usePaychecks';
 import { useUserData } from '../data/userData';
 import { dayLabel, fmtDate, fmtPeriod, money } from '../ui/format';
@@ -7,14 +10,16 @@ import { href } from '../ui/route';
 import TotalsTable from '../ui/TotalsTable';
 
 function NextPaycheck() {
-  const { env } = useUserData();
+  const { env, tax } = useUserData();
   const period = nextPaycheckPeriod(env.today);
   const { paychecks } = usePaychecks(period.start, 1);
   const check = paychecks?.[0];
+  const net = check && tax ? paycheckTaxes(check.summary.gross, tax, { year: parseDate(check.payDate)[0] }).net : null;
   return (
     <a className="card next" href={href({ view: 'pay', period: period.start })}>
       <span className="muted">Next paycheck · {check ? fmtDate(check.payDate) : '…'}</span>
       <span className="next-amount">{check ? money(check.summary.gross) : '…'}</span>
+      {net !== null && <span className="small">≈ <strong>{money(net)}</strong> take-home</span>}
       {check && (
         <span className="small">
           <VsScheduled s={check.summary} />
@@ -26,7 +31,7 @@ function NextPaycheck() {
 }
 
 export default function PayView({ period: periodParam }: { period?: string }) {
-  const { env, schedules } = useUserData();
+  const { env, schedules, tax } = useUserData();
   const current = getPayPeriod(env.today);
   const period = getPayPeriod(periodParam ?? env.today);
   const { paychecks, error } = usePaychecks(period.start, 1);
@@ -64,6 +69,13 @@ export default function PayView({ period: periodParam }: { period?: string }) {
               {check.summary.paidHours.toFixed(2)} paid hrs · {check.summary.otHours.toFixed(2)} OT hrs
             </p>
             <PayBreakdown s={check.summary} />
+
+            <h3>Take-home</h3>
+            {tax ? (
+              <TaxBreakdown r={paycheckTaxes(check.summary.gross, tax, { year: parseDate(check.payDate)[0] })} />
+            ) : (
+              <p className="muted small"><a href={href({ view: 'settings' })}>Set up taxes and deductions</a> to see take-home pay.</p>
+            )}
 
             {!schedules.length && <p className="warn"><a href={href({ view: 'schedules' })}>Add a schedule</a> to see day types, scheduled pay and projections.</p>}
             {check.summary.unloggedDates.length > 0 && (

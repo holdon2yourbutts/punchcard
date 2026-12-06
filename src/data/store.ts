@@ -1,6 +1,6 @@
 // Firestore reads and writes. Everything a user owns lives under users/{uid}; firestore.rules locks it to them.
 //
-//   users/{uid}                    profile: rates (base rate history)
+//   users/{uid}                    profile: rates (base rate history), tax (W-4, DE 4, deductions)
 //   users/{uid}/config/schedules   ScheduleSet: firstStart + schedules in date order
 //   users/{uid}/days/{YYYY-MM-DD}  DayRecord: punches, entries, optional override
 import { collection, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, type DocumentData } from 'firebase/firestore';
@@ -9,6 +9,7 @@ import { isDate } from '../engine/dates';
 import { sortRates, type RateChange } from '../engine/rates';
 import { CYCLE_LENGTHS, DEFAULT_CYCLE_LENGTH, resizePattern, type Schedule, type ScheduleDay, type ScheduleSet } from '../engine/schedule';
 import type { DayOverride, DayRecord, DayType, LogEntry, Punch } from '../engine/types';
+import type { PaycheckDeduction, TaxSettings } from '../engine/taxes';
 
 const userRef = (uid: string) => doc(db, 'users', uid);
 const schedulesRef = (uid: string) => doc(db, 'users', uid, 'config', 'schedules');
@@ -70,8 +71,50 @@ function ratesFromDoc(d: DocumentData | undefined): RateChange[] {
   return DEFAULT_RATES;
 }
 
-export function watchRates(uid: string, onData: (rates: RateChange[]) => void, onError: (e: Error) => void) {
-  return onSnapshot(userRef(uid), (snap) => onData(ratesFromDoc(snap.data())), onError);
+const num = (v: unknown, fallback = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+const oneOf = <T extends string>(v: unknown, options: readonly T[], fallback: T): T => (options.includes(v as T) ? (v as T) : fallback);
+
+/** Tax settings, or null if the user hasn't set them up (take-home pay is hidden until then). */
+function taxFromDoc(d: DocumentData | undefined): TaxSettings | null {
+  if (!d || typeof d !== 'object') return null;
+  const f = d.federal ?? {};
+  const c = d.california ?? {};
+  return {
+    federal: {
+      filingStatus: oneOf(f.filingStatus, ['single', 'mfj', 'hoh'] as const, 'single'),
+      multipleJobs: f.multipleJobs === true,
+      credits: num(f.credits),
+      otherIncome: num(f.otherIncome),
+      deductions: num(f.deductions),
+      extra: num(f.extra),
+    },
+    california: {
+      filingStatus: oneOf(c.filingStatus, ['single', 'married', 'hoh'] as const, 'single'),
+      allowances: num(c.allowances),
+      estimatedDeductionAllowances: num(c.estimatedDeductionAllowances),
+      extra: num(c.extra),
+    },
+    imputedIncome: num(d.imputedIncome),
+    deductions: arr<DocumentData>(d.deductions).map((x, i): PaycheckDeduction => ({
+      id: typeof x.id === 'string' ? x.id : `d${i}`,
+      name: typeof x.name === 'string' ? x.name : '',
+      amount: num(x.amount),
+      type: oneOf(x.type, ['pretax', 'retirement', 'aftertax'] as const, 'pretax'),
+    })),
+  };
+}
+
+export interface Profile {
+  rates: RateChange[];
+  tax: TaxSettings | null;
+}
+
+export function watchProfile(uid: string, onData: (p: Profile) => void, onError: (e: Error) => void) {
+  return onSnapshot(userRef(uid), (snap) => onData({ rates: ratesFromDoc(snap.data()), tax: taxFromDoc(snap.data()?.tax) }), onError);
+}
+
+export function saveTax(uid: string, tax: TaxSettings): Promise<void> {
+  return setDoc(userRef(uid), { tax, updatedAt: serverTimestamp() }, { merge: true });
 }
 
 export function saveRates(uid: string, rates: RateChange[]): Promise<void> {
