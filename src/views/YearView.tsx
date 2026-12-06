@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { parseDate } from '../engine/dates';
 import { payPeriodsPaidIn } from '../engine/payPeriod';
 import { summarize } from '../engine/period';
-import { paychecksTaxes, type TaxResult } from '../engine/taxes';
+import { paychecksTaxes, takeHomeSettings, type TaxResult } from '../engine/taxes';
 import { usePaychecks } from '../data/usePaychecks';
 import { useUserData } from '../data/userData';
 import { fmtDate, fmtPeriod, money } from '../ui/format';
@@ -19,11 +19,14 @@ export default function YearView({ year: yearParam }: { year?: number }) {
   const { paychecks, error } = usePaychecks(periods[0].start, periods.length);
 
   const paid = useMemo(() => paychecks?.filter((c) => c.payDate <= env.today) ?? [], [paychecks, env.today]);
-  const ytd = useMemo(() => summarize(paid.flatMap((c) => c.days)), [paid]);
-  const whole = useMemo(() => summarize(paychecks?.flatMap((c) => c.days) ?? []), [paychecks]);
+  const ytd = useMemo(() => summarize(paid.flatMap((c) => c.days), paid.flatMap((c) => c.premiums)), [paid]);
+  const whole = useMemo(() => summarize(paychecks?.flatMap((c) => c.days) ?? [], paychecks?.flatMap((c) => c.premiums) ?? []), [paychecks]);
 
   // Take-home per paycheck, in pay-date order so Social Security stops at the wage base.
-  const takeHome = useMemo(() => (tax && paychecks ? paychecksTaxes(paychecks.map((c) => c.summary.gross), tax, year) : null), [tax, paychecks, year]);
+  const takeHome = useMemo(() => {
+    const t = takeHomeSettings(tax);
+    return t && paychecks ? paychecksTaxes(paychecks.map((c) => c.summary.gross), t, year) : null;
+  }, [tax, paychecks, year]);
   const paidTakeHome = takeHome?.slice(0, paid.length) ?? [];
   const sum = (xs: TaxResult[], key: 'net' | 'totalTaxes') => xs.reduce((s, r) => s + r[key], 0);
 
@@ -81,7 +84,7 @@ export default function YearView({ year: yearParam }: { year?: number }) {
           </ul>
 
           <h3>Year to date by pay code</h3>
-          <TotalsTable totals={ytd.totals} />
+          <TotalsTable totals={ytd.totals} premiums={ytd.premiums} />
         </>
       )}
     </section>

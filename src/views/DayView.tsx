@@ -119,6 +119,7 @@ export default function DayView({ date: dateParam }: { date?: string }) {
   if (prevRecord) records.set(prevDate, prevRecord);
   const calc = calculateDates([date], records, env)[0];
   const { result, scheduled } = calc;
+  const dayGross = Math.round((result.grossPay + calc.premiumPay) * 100) / 100;
   const carryMin = calc.input.dayType === 'dayOff2' ? carryInto(date, records, env) : 0;
   const shift = calc.input.schedule;
 
@@ -267,13 +268,13 @@ export default function DayView({ date: dateParam }: { date?: string }) {
 
       <section className="card result">
         <h2>Pay{calc.projected ? ' (projected)' : ''}</h2>
-        <p className="gross">{money(result.grossPay)}</p>
+        <p className="gross">{money(dayGross)}</p>
         {calc.scheduledPay > 0 && (
           <p className="small">
             <span className="muted">Scheduled {money(calc.scheduledPay)}</span>
-            {calc.scheduledPay !== result.grossPay && (
-              <span className={result.grossPay > calc.scheduledPay ? 'up' : 'down'}>
-                {' · '}{result.grossPay > calc.scheduledPay ? '+' : '−'}{money(Math.abs(result.grossPay - calc.scheduledPay))}
+            {calc.scheduledPay !== dayGross && (
+              <span className={dayGross > calc.scheduledPay ? 'up' : 'down'}>
+                {' · '}{dayGross > calc.scheduledPay ? '+' : '−'}{money(Math.abs(dayGross - calc.scheduledPay))}
               </span>
             )}
           </p>
@@ -284,7 +285,7 @@ export default function DayView({ date: dateParam }: { date?: string }) {
         </p>
 
         <h3>Totals by pay code</h3>
-        <TotalsTable totals={result.totals} />
+        <TotalsTable totals={result.totals} premiums={calc.premiumPay > 0 ? [{ label: 'Early start 1–5am (extra half time)', amount: calc.premiumPay }] : []} />
 
         <h3>Timeline</h3>
         <table>

@@ -1,6 +1,6 @@
 import { parseDate } from '../engine/dates';
 import { getPayPeriod, nextPaycheckPeriod, shiftPayPeriod } from '../engine/payPeriod';
-import { paycheckTaxes } from '../engine/taxes';
+import { paycheckTaxes, takeHomeSettings } from '../engine/taxes';
 import TaxBreakdown from '../ui/TaxBreakdown';
 import { usePaychecks } from '../data/usePaychecks';
 import { useUserData } from '../data/userData';
@@ -14,7 +14,8 @@ function NextPaycheck() {
   const period = nextPaycheckPeriod(env.today);
   const { paychecks } = usePaychecks(period.start, 1);
   const check = paychecks?.[0];
-  const net = check && tax ? paycheckTaxes(check.summary.gross, tax, { year: parseDate(check.payDate)[0] }).net : null;
+  const t = takeHomeSettings(tax);
+  const net = check && t ? paycheckTaxes(check.summary.gross, t, { year: parseDate(check.payDate)[0] }).net : null;
   return (
     <a className="card next" href={href({ view: 'pay', period: period.start })}>
       <span className="muted">Next paycheck · {check ? fmtDate(check.payDate) : '…'}</span>
@@ -70,11 +71,15 @@ export default function PayView({ period: periodParam }: { period?: string }) {
             </p>
             <PayBreakdown s={check.summary} />
 
-            <h3>Take-home</h3>
-            {tax ? (
-              <TaxBreakdown r={paycheckTaxes(check.summary.gross, tax, { year: parseDate(check.payDate)[0] })} />
-            ) : (
-              <p className="muted small"><a href={href({ view: 'settings' })}>Set up taxes and deductions</a> to see take-home pay.</p>
+            {tax?.showTakeHome !== false && (
+              <>
+                <h3>Take-home</h3>
+                {tax ? (
+                  <TaxBreakdown r={paycheckTaxes(check.summary.gross, tax, { year: parseDate(check.payDate)[0] })} />
+                ) : (
+                  <p className="muted small"><a href={href({ view: 'settings' })}>Set up taxes and deductions</a> to see take-home pay.</p>
+                )}
+              </>
             )}
 
             {!schedules.length && <p className="warn"><a href={href({ view: 'schedules' })}>Add a schedule</a> to see day types, scheduled pay and projections.</p>}
@@ -100,11 +105,11 @@ export default function PayView({ period: periodParam }: { period?: string }) {
                       </span>
                     </span>
                     <span className="dl-pay">
-                      <span>{d.result.grossPay ? money(d.result.grossPay) : '—'}</span>
+                      <span>{d.result.grossPay ? money(d.result.grossPay + d.premiumPay) : '—'}</span>
                       <span className="muted small">
                         {[
                           d.result.paidHours ? `${d.result.paidHours.toFixed(1)} h` : '',
-                          d.scheduledPay > 0 && d.scheduledPay !== d.result.grossPay ? `sched ${money(d.scheduledPay)}` : '',
+                          d.scheduledPay > 0 && d.scheduledPay !== d.result.grossPay + d.premiumPay ? `sched ${money(d.scheduledPay)}` : '',
                         ].filter(Boolean).join(' · ')}
                       </span>
                     </span>
@@ -114,7 +119,7 @@ export default function PayView({ period: periodParam }: { period?: string }) {
             </ul>
 
             <h3>Totals by pay code</h3>
-            <TotalsTable totals={check.summary.totals} />
+            <TotalsTable totals={check.summary.totals} premiums={check.summary.premiums} />
           </>
         )}
       </section>

@@ -101,6 +101,7 @@ function taxFromDoc(d: DocumentData | undefined): TaxSettings | null {
       amount: num(x.amount),
       type: oneOf(x.type, ['pretax', 'retirement', 'aftertax'] as const, 'pretax'),
     })),
+    showTakeHome: d.showTakeHome !== false,
   };
 }
 

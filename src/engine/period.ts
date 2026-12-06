@@ -1,10 +1,11 @@
 // Turns saved days + schedules + rate history into calculated days, and adds them up for pay periods and years.
 import { calculateDay, calculatePeriod } from './calculate';
-import { addDays } from './dates';
+import { addDays, parseDate } from './dates';
 import { getPayDate, periodDates, type PayPeriod } from './payPeriod';
 import { projectedPunches } from './project';
 import { isComplete } from './entries';
 import type { PayCode } from './payCodes';
+import { earlyStartPremium, monthlyPremiums, type Premium } from './premiums';
 import { rateOn, type RateChange } from './rates';
 import { scheduledDay, type ResolvedSchedule, type ScheduledDay } from './schedule';
 import type { CalcContext, CodeTotal, DayInput, DayRecord, DayResult } from './types';
@@ -37,6 +38,8 @@ export interface CalculatedDay extends BuiltDay {
   baseRate: number;
   /** Pay for working exactly the schedule's shift (no log, no per-day changes); 0 on days off. */
   scheduledPay: number;
+  /** Extra half time for scheduled hours between 1am and 5am (on top of result.grossPay). */
+  premiumPay: number;
 }
 
 const hasPunches = (r: DayRecord | null | undefined) => !!r && r.punches.some((p) => p.in && p.out);
@@ -86,14 +89,20 @@ export function calculateDates(dates: string[], records: Map<string, DayRecord>,
     { carryInMinutes: carryInto(dates[0], records, env), baseRateFor: (d) => rateOn(env.rates, d) },
   );
   const byDate = new Map(results.map((r) => [r.day.date, r.result]));
-  return built.map((b) => ({ ...b, result: byDate.get(b.date)!, baseRate: rateOn(env.rates, b.date), scheduledPay: scheduledPay(b.scheduled, b.date, env) }));
+  return built.map((b) => {
+    const result = byDate.get(b.date)!;
+    const baseRate = rateOn(env.rates, b.date);
+    return { ...b, result, baseRate, scheduledPay: scheduledPay(b.scheduled, b.date, env), premiumPay: earlyStartPremium(b.input.schedule?.start, result.segments, baseRate) };
+  });
 }
 
 /** Pay for working exactly the schedule's shift that day. */
 function scheduledPay(s: ScheduledDay | null, date: string, env: DayEnv): number {
   if (!s || s.day.off) return 0;
   const shift = { start: s.day.start, end: s.day.end };
-  return calculateDay({ date, dayType: 'workday', schedule: shift, punches: [{ in: shift.start, out: shift.end }], entries: [] }, ctxFor(env, date)).grossPay;
+  const { baseRate, ...ctx } = ctxFor(env, date);
+  const r = calculateDay({ date, dayType: 'workday', schedule: shift, punches: [{ in: shift.start, out: shift.end }], entries: [] }, { ...ctx, baseRate });
+  return r.grossPay + earlyStartPremium(shift.start, r.segments, baseRate);
 }
 
 export interface Summary {
@@ -110,21 +119,26 @@ export interface Summary {
   otHours: number;
   /** Same shape as payroll's "Totals details", added up across the days. */
   totals: CodeTotal[];
+  /** Shift premiums included in gross: early-start half time, and the monthly flat amounts on the 20th's check. */
+  premiums: Premium[];
   unloggedDates: string[];
 }
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-export function summarize(days: CalculatedDay[]): Summary {
+/** Add up days, plus any monthly premiums paid with them (a paycheck's `premiums`). */
+export function summarize(days: CalculatedDay[], monthly: Premium[] = []): Summary {
   const totals = new Map<string, CodeTotal>();
   let actualGross = 0;
   let projectedGross = 0;
   let scheduledGross = 0;
   let paidHours = 0;
   let otHours = 0;
+  let early = 0;
   for (const d of days) {
-    if (d.projected) projectedGross += d.result.grossPay;
-    else actualGross += d.result.grossPay;
+    early += d.premiumPay;
+    if (d.projected) projectedGross += d.result.grossPay + d.premiumPay;
+    else actualGross += d.result.grossPay + d.premiumPay;
     scheduledGross += d.scheduledPay;
     paidHours += d.result.paidHours;
     for (const t of d.result.totals) {
@@ -137,6 +151,12 @@ export function summarize(days: CalculatedDay[]): Summary {
       } else totals.set(key, { ...t });
     }
   }
+  const flat = monthly.reduce((sum, p) => sum + p.amount, 0);
+  // Monthly premiums come from the schedule: projected until every day of the check is done.
+  if (days.some((d) => d.projected)) projectedGross += flat;
+  else actualGross += flat;
+  scheduledGross += flat;
+  const premiums = [...(early > 0 ? [{ label: 'Early start 1–5am (extra half time)', amount: r2(early) }] : []), ...monthly];
   return {
     gross: r2(actualGross + projectedGross),
     actualGross: r2(actualGross),
@@ -146,6 +166,7 @@ export function summarize(days: CalculatedDay[]): Summary {
     otHours: r2(otHours),
     totals: [...totals.values()].sort((a, b) => a.code.localeCompare(b.code) || a.multiplier - b.multiplier),
     unloggedDates: days.filter((d) => d.unlogged).map((d) => d.date),
+    premiums,
   };
 }
 
@@ -153,6 +174,8 @@ export interface Paycheck {
   period: PayPeriod;
   payDate: string;
   days: CalculatedDay[];
+  /** Monthly flat premiums paid with this check (the 1st–15th period, paid the 20th). */
+  premiums: Premium[];
   summary: Summary;
 }
 
@@ -162,6 +185,8 @@ export function calculatePaychecks(periods: PayPeriod[], records: Map<string, Da
   const days = calculateDates(dates, records, env);
   return periods.map((period) => {
     const inPeriod = days.filter((d) => d.date >= period.start && d.date <= period.end);
-    return { period, payDate: getPayDate(period), days: inPeriod, summary: summarize(inPeriod) };
+    const [y, m, d] = parseDate(period.start);
+    const premiums = d === 1 ? monthlyPremiums(y, m, env.schedules) : [];
+    return { period, payDate: getPayDate(period), days: inPeriod, premiums, summary: summarize(inPeriod, premiums) };
   });
 }

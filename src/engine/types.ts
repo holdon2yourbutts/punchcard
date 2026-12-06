@@ -56,14 +56,18 @@ export type PayRule =
       /** Minimum OT hours that day before the rule kicks in. */
       requiresOtHours: number;
       multiplier: number;
+      /** Count only OT hours toward afterHours (shift trades and REG don't count). */
+      otOnly?: boolean;
+      /** Only on these day types; every day when left out. */
+      dayTypes?: DayType[];
     }
   | {
       id: string;
       name: string;
       enabled: boolean;
       type: 'second-day-off';
-      /** Codes upgraded by this rule. */
-      codes: string[];
+      /** Codes upgraded by this rule; every OT code (never a shift trade) when left out. */
+      codes?: string[];
       /** OT hours required on the first day off. */
       requiresPrevDayOffOtHours: number;
       multiplier: number;

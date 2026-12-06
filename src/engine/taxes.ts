@@ -50,13 +50,19 @@ export interface TaxSettings {
   /** Taxable non-cash pay added to wages each paycheck (e.g. group-term life insurance). */
   imputedIncome: number;
   deductions: PaycheckDeduction[];
+  /** false = the user only wants gross pay: take-home and taxes are hidden. Left out = shown. */
+  showTakeHome?: boolean;
 }
+
+/** The settings to figure take-home pay with, or null when there are none or the user turned take-home off. */
+export const takeHomeSettings = (t: TaxSettings | null | undefined): TaxSettings | null => (t && t.showTakeHome !== false ? t : null);
 
 export const DEFAULT_TAX_SETTINGS: TaxSettings = {
   federal: { filingStatus: 'single', multipleJobs: false, credits: 0, otherIncome: 0, deductions: 0, extra: 0 },
   california: { filingStatus: 'single', allowances: 0, estimatedDeductionAllowances: 0, extra: 0 },
   imputedIncome: 0,
   deductions: [],
+  showTakeHome: true,
 };
 
 type Bracket = [upTo: number, rate: number]; // the last bracket's upTo is Infinity

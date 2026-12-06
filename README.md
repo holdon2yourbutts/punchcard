@@ -55,6 +55,8 @@ Everything a user owns lives under `users/{uid}`, and the rules allow only that 
 - **Settings**: base rate history. A raise applies from its date on.
 
 ## Take-home pay (`src/engine/taxes.ts`)
+Turn off **Show take-home pay** in Settings to see gross pay only.
+
 Worked out in the app, with no outside API or key, from the W-4, DE 4 and deductions entered in Settings:
 - **Federal:** IRS Pub 15-T percentage method (annualized, 2020+ W-4) with the 2026 brackets (Rev. Proc. 2025-32).
 - **California:** EDD 2026 Method B, annual payroll period, prorated.
@@ -70,15 +72,24 @@ Worked out in the app, with no outside API or key, from the W-4, DE 4 and deduct
 ## How pay is calculated (`src/engine/calculate.ts`)
 1. Punches, schedule and log entries go onto one timeline (overnight shifts are handled).
 2. **Unpaid** codes (LWOP, etc.) remove their time first. They win over everything except that a worked trade (STW, PSTW, TTW) beats STO/PSTO where they overlap. Unpaid time doesn't count toward 12 hours or the OT trigger.
-3. Each punched minute goes to the highest-paying code covering it, or REG if scheduled. Punches outside the schedule with no code aren't paid. A full shift trade (**STW**) or a time trade (**TTW**, swapping schedules for the day) replaces your own shift that day, so only logged time is paid; a partial trade (**PSTW**) is paid on top of your scheduled hours.
+3. A shift trade (STW, TTW, PSTW) keeps every minute it covers, even where an OT code overlaps it, and is always straight time. Each other punched minute goes to the highest-paying code covering it, or REG if scheduled. Punches outside the schedule with no code aren't paid. A full shift trade (**STW**) or a time trade (**TTW**, swapping schedules for the day) replaces your own shift that day, so only logged time is paid; a partial trade (**PSTW**) is paid on top of your scheduled hours.
 4. **Paid non-worked** codes (PTO, jury, holiday) pay their own time.
    - **Hours instead of times:** a log entry can give hours instead of a range (`ONW 5`, `TVL-PAID 5`, `TRO 2`). It's paid as written at the code's rate, with no punches needed and no lunch taken out. Hours-only OT still counts toward the 4-hr trigger and 12-hr double time, after timed hours.
    - **A paid non-worked code alone** (`HOL`, `PTO`) is 8 hrs at the regular rate. A future day logged that way is projected as a day off.
-5. **Lunches** come out of each block of 4+ hrs, at that block's rate (`1 + floor((block hrs − 4) / 8)`). NLR/NLO/NLD each cancel one.
-6. **Double time**: with 4+ hrs OT, paid hours count REG first, then OT blocks in time order. OT past 12 paid hrs moves to its DT code (TRO → TRD, VOT → DT).
+5. **Lunches** come out of each block of 4+ hrs, at that block's rate (`1 + floor((block hrs − 4) / 8)`). NLR/NLO/NLD each cancel one. LWOP inside a block's span still counts toward its lunch; if the block worked under 4 hrs, that lunch comes out of the day's longest other block instead.
+6. **Double time** (non-contract full-time; shift trades never count):
+   - With 4+ hrs OT, paid hours count REG and trades first, then OT blocks in time order. OT past 12 paid hrs moves to its DT code (TRO → TRD, VOT → DT).
+   - On a scheduled day off, OT hours past 8 move to DT.
+   - On the 2nd day off, after 4+ hrs OT on the 1st day off, all OT is paid at 2x.
 7. Hours round to tenths per code, like payroll. Punched time with no code or schedule is not paid.
 
 Rules live in `src/engine/defaults.ts`, codes in `src/engine/payCodes.ts`.
+
+## Shift premiums (`src/engine/premiums.ts`, Supervisor/Team Leader amounts)
+- **$85/month** when 4+ scheduled shifts in the month start after noon or before 5am.
+- **$25/month** when a work week (Sun–Sat) has 2+ scheduled shifts whose start times vary by 30+ min.
+- Both come from the schedules (not day-by-day adjustments) and are paid on the 20th, with the 1st–15th period.
+- **Shifts scheduled to start 1am–5am** add half time for the scheduled hours between 1am and 5am.
 
 ## Next
 - Editors for pay codes and rules (still hard-coded in `src/engine/payCodes.ts` and `src/engine/defaults.ts`)

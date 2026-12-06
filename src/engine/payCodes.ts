@@ -29,18 +29,25 @@ export interface PayCode {
    */
   replacesSchedule?: true;
   /** Unpaid codes only: worked codes that still get paid where they overlap this one (a worked trade beats STO). */
-  yieldsTo?: string[];  needsReview?: string;    // open question to confirm before trusting the math
+  yieldsTo?: string[];
+  /**
+   * A shift trade (STW, TTW, PSTW): its hours are straight time and never OT, and where it overlaps an OT code the
+   * trade keeps those minutes, like payroll does.
+   */
+  trade?: true;
+  needsReview?: string;    // open question to confirm before trusting the math
 }
 
 const REG = 1, OT = 1.5, DT = 2, DT15 = 2.5, TT = 3;
 
 export const PAY_CODES: PayCode[] = [
   // --- Added: used in your logs but missing from the list ---
-  { code: 'STW', description: "Shift Trade Worked - someone else's whole shift, in place of yours", kind: 'worked', multiplier: REG, bucket: 'REG', countsAsOT: false, replacesSchedule: true },
-  { code: 'TTW', description: 'Time Trade Worked - swapped schedules for the day; you work their hours instead of yours', kind: 'worked', multiplier: REG, bucket: 'REG', countsAsOT: false, replacesSchedule: true },  { code: 'VOT', description: 'Voluntary Overtime', kind: 'worked', multiplier: OT, bucket: 'OT', countsAsOT: true, dtCode: 'DT' },
+  { code: 'STW', description: "Shift Trade Worked - someone else's whole shift, in place of yours", kind: 'worked', multiplier: REG, bucket: 'REG', countsAsOT: false, replacesSchedule: true, trade: true },
+  { code: 'TTW', description: 'Time Trade Worked - swapped schedules for the day; you work their hours instead of yours', kind: 'worked', multiplier: REG, bucket: 'REG', countsAsOT: false, replacesSchedule: true, trade: true },
+  { code: 'VOT', description: 'Voluntary Overtime', kind: 'worked', multiplier: OT, bucket: 'OT', countsAsOT: true, dtCode: 'DT' },
   { code: 'MOT', description: 'Mandatory Overtime', kind: 'worked', multiplier: OT, bucket: 'OT', countsAsOT: true, dtCode: 'DT' }, // 2x on 2nd day off: rule 'second-day-off-mot'
 
-  { code: 'PSTW', description: "Partial shift trade - worked part of someone else's hours, on top of your own schedule", kind: 'worked', multiplier: REG, bucket: 'REG', countsAsOT: false, needsReview: 'Assumed straight time' },
+  { code: 'PSTW', description: "Partial shift trade - worked part of someone else's hours, on top of your own schedule", kind: 'worked', multiplier: REG, bucket: 'REG', countsAsOT: false, trade: true, needsReview: 'Assumed straight time' },
   { code: 'STO', description: 'Shift Trade Off - gave shift away (hours recorded, not paid)', kind: 'unpaid', multiplier: 0, bucket: 'NONE', countsAsOT: false, yieldsTo: ['STW', 'PSTW', 'TTW'] },
   { code: 'PSTO', description: 'Partial shift trade - off (not paid)', kind: 'unpaid', multiplier: 0, bucket: 'NONE', countsAsOT: false, needsReview: 'Assumed unpaid like STO', yieldsTo: ['STW', 'PSTW', 'TTW'] },
 

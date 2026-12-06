@@ -31,6 +31,8 @@ interface Block {
   /** Hours-only entries ("TRO 2"): minutes with no place on the timeline. */
   flatMinutes?: number;
   lunches: number;
+  /** Lunches from the minutes actually worked in this block (no LWOP counted). */
+  ownLunches: number;
   paid: number; // minutes after lunch
   converted: number; // paid minutes moved to the DT code
 }
@@ -49,13 +51,17 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
  *
  *  1. Punches, schedule and log entries go on one timeline (overnight handled).
  *  2. Only punched time can be paid. Unpaid codes (LWOP, STO…) remove time first.
- *     Each remaining minute goes to the highest-paying code covering it, or REG if
- *     it's scheduled. Punched time with no code and no schedule is not paid.
+ *     A shift trade (STW, TTW, PSTW) keeps the minutes it covers. Each other minute
+ *     goes to the highest-paying code covering it, or REG if it's scheduled.
+ *     Punched time with no code and no schedule is not paid.
  *  3. Minutes are grouped into blocks by code. Each block of 4+ hrs loses its own
- *     lunch(es), at that block's rate. NLR/NLO/NLD each cancel one lunch.
+ *     lunch(es), at that block's rate. NLR/NLO/NLD each cancel one lunch. A block
+ *     that only reaches 4 hrs because LWOP cut it short has its lunch taken from the
+ *     day's longest other block instead.
  *  4. Double time: with 4+ hrs OT, paid hours are counted REG first, then OT blocks
  *     in time order. OT hours past 12 paid hours move to the code's DT version
- *     (TRO → TRD, VOT → DT).
+ *     (TRO → TRD, VOT → DT). On a scheduled day off, OT hours past 8 (trades not
+ *     counted) do too.
  *  5. Hours round to tenths per code. Unpaid codes are reported as hours (minus
  *     lunch) like payroll's LWOP/STO lines, but pay nothing.
  */
@@ -106,13 +112,13 @@ export function calculateDay(day: DayInput, ctx: CalcContext): DayResult {
   const afterHoursRules = enabled.filter((r): r is Extract<PayRule, { type: 'after-hours' }> => r.type === 'after-hours');
   const dayOffRules = enabled.filter((r): r is Extract<PayRule, { type: 'second-day-off' }> => r.type === 'second-day-off');
 
-  /** A code's multiplier after day-level rules (MOT → 2x on a qualifying 2nd day off). */
+  /** A code's multiplier after day-level rules (OT → 2x on a qualifying 2nd day off). */
   const effective = (code: PayCode): number => {
     let m = code.multiplier;
     if (day.dayType === 'dayOff2') {
       for (const r of dayOffRules) {
         const qualifies =
-          r.codes.some((c) => c.toUpperCase() === code.code.toUpperCase()) &&
+          (r.codes ? r.codes.some((c) => c.toUpperCase() === code.code.toUpperCase()) : code.countsAsOT) &&
           (ctx.previousDayOff1OtMinutes ?? 0) >= r.requiresPrevDayOffOtHours * 60;
         if (qualifies) m = Math.max(m, r.multiplier);
       }
@@ -152,6 +158,12 @@ export function calculateDay(day: DayInput, ctx: CalcContext): DayResult {
       continue;
     }
     let best: MinuteInfo | null = schedule && covers(schedule, m) ? { source: 'REG', multiplier: 1, kind: 'worked', countsAsOT: false } : null;
+    // A shift trade keeps its minutes even where an OT code overlaps it (payroll pays the trade as REG, the rest as OT).
+    const trade = worked.find((w) => w.code.trade && covers(w.interval, m));
+    if (trade) {
+      minutes.push({ source: trade.code.code, multiplier: effective(trade.code), kind: 'worked', countsAsOT: false });
+      continue;
+    }
     for (const w of worked) {
       if (!covers(w.interval, m)) continue;
       const mult = effective(w.code);
@@ -176,7 +188,7 @@ export function calculateDay(day: DayInput, ctx: CalcContext): DayResult {
   minutes.forEach((info, idx) => {
     if (!info || info.kind !== 'worked') return;
     const key = `${info.source}|${info.multiplier}`;
-    const b = blockMap.get(key) ?? { source: info.source, multiplier: info.multiplier, countsAsOT: info.countsAsOT, dtCode: info.dtCode, minuteIdx: [], lunches: 0, paid: 0, converted: 0 };
+    const b = blockMap.get(key) ?? { source: info.source, multiplier: info.multiplier, countsAsOT: info.countsAsOT, dtCode: info.dtCode, minuteIdx: [], lunches: 0, ownLunches: 0, paid: 0, converted: 0 };
     b.minuteIdx.push(idx);
     blockMap.set(key, b);
   });
@@ -195,10 +207,21 @@ export function calculateDay(day: DayInput, ctx: CalcContext): DayResult {
       for (let m = lo; m < hi; m++) if (spans.some((s) => covers(s, m)) && isUnpaidAt(m)) cutShort++;
     }
     b.lunches = lunchCount((b.minuteIdx.length + cutShort) / 60, minHours, everyHours);
+    b.ownLunches = lunchCount(b.minuteIdx.length / 60, minHours, everyHours);
+  }
+  // A block that only qualifies for a lunch because LWOP cut it short (worked under 4 hrs) doesn't lose it from its own
+  // few hours: payroll takes it from the day's longest other block (11/30: STW 2.5 kept whole, both lunches from MOT).
+  for (const b of blocks) {
+    const extra = b.lunches - b.ownLunches;
+    if (extra <= 0 || b.ownLunches > 0) continue;
+    const other = blocks.filter((x) => x !== b && x.ownLunches > 0).sort((x, y) => y.minuteIdx.length - x.minuteIdx.length)[0];
+    if (!other) continue;
+    b.lunches -= extra;
+    other.lunches += extra;
   }
   // Worked hours logged as a number: their own blocks, no lunch, counted after timed blocks for double time.
   for (const f of flat.filter((x) => x.code.kind === 'worked')) {
-    blocks.push({ source: f.code.code, multiplier: effective(f.code), countsAsOT: f.code.countsAsOT, dtCode: f.code.dtCode, minuteIdx: [], flatMinutes: f.minutes, lunches: 0, paid: 0, converted: 0 });
+    blocks.push({ source: f.code.code, multiplier: effective(f.code), countsAsOT: f.code.countsAsOT, dtCode: f.code.dtCode, minuteIdx: [], flatMinutes: f.minutes, lunches: 0, ownLunches: 0, paid: 0, converted: 0 });
   }
   const size = (b: Block) => b.minuteIdx.length + (b.flatMinutes ?? 0);
 
@@ -221,15 +244,14 @@ export function calculateDay(day: DayInput, ctx: CalcContext): DayResult {
   const ordered = [...blocks].sort((a, b) => Number(a.countsAsOT) - Number(b.countsAsOT) || startOf(a) - startOf(b));
   for (const r of afterHoursRules) {
     if (otMinutes < r.requiresOtHours * 60) continue;
+    if (r.dayTypes && !r.dayTypes.includes(day.dayType)) continue;
     const capacity = r.afterHours * 60;
     let cum = 0;
     for (const b of ordered) {
-      const remaining = b.paid - b.converted;
-      if (b.countsAsOT && b.multiplier < r.multiplier) {
-        const over = Math.min(remaining, Math.max(0, cum + remaining - capacity));
-        b.converted += over;
-      }
-      cum += remaining;
+      if (r.otOnly && !b.countsAsOT) continue;
+      // Rules overlap rather than add up: each converts the tail of a block past its own threshold.
+      if (b.countsAsOT && b.multiplier < r.multiplier) b.converted = Math.max(b.converted, Math.min(b.paid, Math.max(0, cum + b.paid - capacity)));
+      cum += b.paid;
     }
   }
 

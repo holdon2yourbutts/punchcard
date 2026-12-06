@@ -3,6 +3,7 @@ import { DEFAULT_LUNCH, DEFAULT_RULES } from './defaults';
 import { PAY_CODES } from './payCodes';
 import { nextPaycheckPeriod, payPeriodsPaidIn } from './payPeriod';
 import { buildDay, calculateDates, calculatePaychecks, type DayEnv } from './period';
+import { monthlyPremiums } from './premiums';
 import { rateOn } from './rates';
 import { resolveSchedules, type ScheduleDay } from './schedule';
 import type { DayRecord } from './types';
@@ -160,11 +161,13 @@ describe('calculatePaychecks', () => {
   it('splits actual, projected and scheduled pay', () => {
     const [check] = calculatePaychecks([{ start: '2026-12-01', end: '2026-12-15' }], new Map([['2026-12-01', worked('14:00', '22:30')]]), env);
     // Actual: 12/1. Unlogged (0): 12/2–12/4, 12/7. Projected: 12/8, 12/9 at $30; 12/10, 12/11, 12/14, 12/15 at $40.
+    // The 14:00 shifts start after noon, so this 1st–15th check also carries December's $85 shift premium.
+    expect(check.premiums).toEqual([{ label: expect.stringContaining('Shift premium'), amount: 85 }]);
     expect(check.summary.actualGross).toBe(240);
-    expect(check.summary.projectedGross).toBe(2 * 240 + 4 * 320);
+    expect(check.summary.projectedGross).toBe(2 * 240 + 4 * 320 + 85);
     expect(check.summary.unloggedDates).toEqual(['2026-12-02', '2026-12-03', '2026-12-04', '2026-12-07']);
     // Scheduled: all 11 workdays worked as scheduled, 7 at $30 and 4 at $40.
-    expect(check.summary.scheduledGross).toBe(7 * 240 + 4 * 320);
+    expect(check.summary.scheduledGross).toBe(7 * 240 + 4 * 320 + 85);
     expect(check.days.find((d) => d.date === '2026-12-05')?.scheduledPay).toBe(0);
   });
 });
@@ -180,5 +183,37 @@ describe('paychecks', () => {
     expect(periods).toHaveLength(24);
     expect(periods[0]).toEqual({ start: '2026-12-16', end: '2026-12-31' });
     expect(periods.at(-1)).toEqual({ start: '2027-12-01', end: '2027-12-15' });
+  });
+});
+
+describe('Supervisor shift premiums', () => {
+  const sched = (pattern: ScheduleDay[]) => resolveSchedules({ firstStart: '2026-11-29', schedules: [{ id: 'A', name: 'A', endDate: null, cycleLength: 7, pattern }] });
+  const day = (start: string, end: string): ScheduleDay => ({ off: false, start, end });
+
+  it('$85 with 4+ shifts in the month starting after noon or before 5am; none on 06:00 or exactly-noon starts', () => {
+    expect(monthlyPremiums(2026, 12, sched([O, day('06:00', '14:30'), day('12:00', '20:30'), W, W, W, O])).map((p) => p.amount)).toEqual([85, 25]); // 06:00 and 14:00 in one week also vary
+    expect(monthlyPremiums(2026, 12, sched([O, W, W, W, W, W, O]))).toHaveLength(1);
+    expect(monthlyPremiums(2026, 12, sched([O, day('06:00', '14:30'), day('06:00', '14:30'), day('06:00', '14:30'), day('06:00', '14:30'), day('12:00', '20:30'), O]))).toEqual([
+      { label: expect.stringContaining('Varying'), amount: 25 },
+    ]);
+  });
+
+  it('$25 when start times vary 30+ min within a work week, not for 29 min', () => {
+    const vary = (b: string) => monthlyPremiums(2026, 12, sched([O, day('06:00', '14:30'), day(b, '15:00'), day('06:00', '14:30'), O, O, O]));
+    expect(vary('06:30')).toEqual([{ label: expect.stringContaining('Varying'), amount: 25 }]);
+    expect(vary('06:29')).toEqual([]);
+  });
+
+  it('only the 1st–15th check carries the monthly premiums', () => {
+    const [first, second] = calculatePaychecks([{ start: '2026-12-01', end: '2026-12-15' }, { start: '2026-12-16', end: '2026-12-31' }], new Map(), env);
+    expect(first.premiums.map((p) => p.amount)).toEqual([85]);
+    expect(second.premiums).toEqual([]);
+  });
+
+  it('a shift scheduled 03:00–11:30 adds half time for 03:00–05:00', () => {
+    const early: DayEnv = { ...env, schedules: sched([day('03:00', '11:30'), O, O, O, O, O, O]) };
+    const [d] = calculateDates(['2026-12-06'], new Map([['2026-12-06', worked('03:00', '11:30')]]), early);
+    expect(d.premiumPay).toBe(2 * 0.5 * 30);
+    expect(d.scheduledPay).toBe(240 + 30);
   });
 });

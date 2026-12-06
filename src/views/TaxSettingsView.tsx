@@ -25,9 +25,11 @@ export default function TaxSettingsView() {
   const setCa = (patch: Partial<TaxSettings['california']>) => setDraft({ ...draft, california: { ...draft.california, ...patch } });
   const setDed = (id: string, patch: Partial<PaycheckDeduction>) => setDraft({ ...draft, deductions: draft.deductions.map((d) => (d.id === id ? { ...d, ...patch } : d)) });
 
-  const save = async () => {
+  const on = draft.showTakeHome !== false;
+
+  const save = async (settings = draft) => {
     try {
-      const outcome = await trackWrite(saveTax(draft), (ok) => setMessage(ok ? 'Saved.' : "Couldn't save. Check your connection and try again."));
+      const outcome = await trackWrite(saveTax(settings), (ok) => setMessage(ok ? 'Saved.' : "Couldn't save. Check your connection and try again."));
       setMessage(outcome === 'queued' ? 'Saved on this device — will sync when you are back online.' : 'Saved.');
     } catch (e) {
       console.error(e);
@@ -35,11 +37,25 @@ export default function TaxSettingsView() {
     }
   };
 
+  // The switch saves right away, on top of the saved settings, so unsaved edits below aren't saved with it.
+  const toggle = (showTakeHome: boolean) => {
+    setDraft({ ...draft, showTakeHome });
+    void save({ ...(tax ?? DEFAULT_TAX_SETTINGS), showTakeHome });
+  };
+
   const test = Number(testGross) > 0 ? paycheckTaxes(Number(testGross), draft, { year }) : null;
 
   return (
     <section className="card">
       <h2>Taxes &amp; deductions</h2>
+      <label className="check">
+        <input type="checkbox" checked={on} onChange={(e) => toggle(e.target.checked)} />
+        Show take-home pay (estimate taxes and deductions)
+      </label>
+      {!on && <p className="muted">Only gross pay is shown. Turn this on to see take-home pay after taxes and deductions.</p>}
+      {!on && message && <p className="muted status">{message}</p>}
+      {on && (
+      <>
       <p className="muted">Used to show take-home pay. Copy these from your W-4, DE 4 and a recent payslip.</p>
 
       <h3>Federal (W-4)</h3>
@@ -123,7 +139,7 @@ export default function TaxSettingsView() {
 
       {invalid && <p className="warn">Every deduction needs a name.</p>}
       <div className="row-buttons">
-        <button onClick={save} disabled={!dirty || invalid}>Save</button>
+        <button onClick={() => save()} disabled={!dirty || invalid}>Save</button>
         {dirty && tax && <button className="ghost" onClick={() => setDraft(tax)}>Undo changes</button>}
       </div>
       {message && !dirty && <p className="muted status">{message}</p>}
@@ -134,6 +150,8 @@ export default function TaxSettingsView() {
         <label>Gross pay<input type="number" inputMode="decimal" min="0" step="0.01" value={testGross} placeholder="e.g. 3000.00" onChange={(e) => setTestGross(e.target.value)} /></label>
       </div>
       {test && <TaxBreakdown r={test} />}
+      </>
+      )}
     </section>
   );
 }

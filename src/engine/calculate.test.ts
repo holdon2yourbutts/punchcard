@@ -73,10 +73,10 @@ describe("Jacob's original example day", () => {
     expect(r.grossPay).toBe((7.5 + 4.5 * 1.5 + 3.5 * 2) * 30);
   });
 
-  it('with STW and LWOP pasted from a log', () => {
+  it('with STW and LWOP pasted from a log: the trade keeps the overlap', () => {
     const r = calculateDay({ ...day, schedule: undefined, entries: log('VOT 06:00-14:30 / STW Selena Thomas 14:00-22:30 / LWOP 22:00-22:30') }, ctx);
-    expect(hours(r)).toEqual({ DT: 3, LWOP: 0.5, STW: 7, VOT: 5 });
-    expect(r.grossPay).toBe((7 + 5 * 1.5 + 3 * 2) * 30);
+    expect(hours(r)).toEqual({ DT: 3, LWOP: 0.5, STW: 7.5, VOT: 4.5 });
+    expect(r.grossPay).toBe((7.5 + 4.5 * 1.5 + 3 * 2) * 30);
   });
 });
 
@@ -102,6 +102,30 @@ describe('rules', () => {
     expect(d2.result.grossPay).toBe(5.5 * 2 * 30);
   });
 
+  it('any OT code (not just MOT) pays 2x on a qualifying 2nd day off; a trade stays REG', () => {
+    const [, d2] = calculatePeriod(
+      [
+        { date: '2026-12-06', dayType: 'dayOff1', punches: [{ in: '06:00', out: '12:00' }], entries: log('VOT 06-12') },
+        { date: '2026-12-07', dayType: 'dayOff2', punches: [{ in: '06:00', out: '22:30' }], entries: log('VOT 06-14 / STW 14-22B') },
+      ],
+      ctx,
+    );
+    expect(d2.result.totals.map((t) => `${t.code} ${t.hours} ${t.multiplier}x`)).toEqual(['STW 8 1x', 'VOT 7.5 2x']);
+  });
+
+  it('on a scheduled day off, OT past 8 hrs is double time', () => {
+    const r = calculateDay({ date: '2026-12-06', dayType: 'dayOff1', punches: [{ in: '06:00', out: '16:30' }], entries: log('VOT 06-16B') }, ctx);
+    expect(hours(r)).toEqual({ DT: 2, VOT: 8 }); // 10.5 − lunch = 10 paid
+  });
+
+  it("…but a trade on a day off doesn't count toward the 8", () => {
+    const r = calculateDay(
+      { date: '2026-12-06', dayType: 'dayOff1', punches: [{ in: '06:00', out: '09:00' }, { in: '14:00', out: '22:30' }], entries: log('VOT 06-09 / STW 14-22B') },
+      ctx,
+    );
+    expect(hours(r)).toEqual({ STW: 8, VOT: 3 }); // 11 paid, but only 3 are OT
+  });
+
   it('MOT stays 1.5x on 2nd day off when 1st day off had under 4 hrs OT', () => {
     const [, d2] = calculatePeriod(
       [
@@ -117,13 +141,23 @@ describe('rules', () => {
 describe('matches payroll — period of 11/16/26 (payslip 12/04/26)', () => {
   const pay = { ...ctx, baseRate: 37.08 };
 
-  it('Mon 11/30: a shift cut short by LWOP still loses its lunch (9.5 paid, like payroll)', () => {
+  it('Mon 11/30: the trade keeps the overlap; its LWOP-shortened lunch comes out of MOT (REG 2.5, OT 7.0)', () => {
     const r = calculateDay(
       { date: '2026-11-30', dayType: 'dayOff1', punches: [{ in: '04:48', out: '15:31' }], entries: log('MOT 05-13B / STW ST 13-21B / LWOP 1531-21B') },
       pay,
     );
     expect(r.paidHours).toBe(9.5);
-    expect(hours(r)).toEqual({ LWOP: 5.5, MOT: 8, STW: 1.5 });
+    expect(hours(r)).toEqual({ LWOP: 5.5, MOT: 7, STW: 2.5 });
+    expect(r.lunches).toEqual([{ code: 'MOT', count: 2 }]);
+  });
+
+  it('Mon 11/23: STW 7.4 at REG, MOT 4.6, past 12 paid hrs DT 1.9', () => {
+    const r = calculateDay(
+      { date: '2026-11-23', dayType: 'dayOff1', punches: [{ in: '05:55', out: '20:54' }], entries: log('MOT 06-14B / STW ST 13-21B / LWOP 2054-21B') },
+      pay,
+    );
+    expect(hours(r)).toEqual({ DT: 1.9, LWOP: 0.6, MOT: 4.6, STW: 7.4 });
+    expect(r.paidHours).toBe(13.9);
   });
 
   it("LWOP doesn't add a lunch when the block already had one", () => {

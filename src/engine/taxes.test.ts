@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { caAllowanceCredit, DEFAULT_TAX_SETTINGS, dependentCredits, LATEST_TAX_YEAR, paycheckTaxes, paychecksTaxes, type TaxSettings } from './taxes';
+import { caAllowanceCredit, DEFAULT_TAX_SETTINGS, dependentCredits, LATEST_TAX_YEAR, paycheckTaxes, paychecksTaxes, takeHomeSettings, type TaxSettings } from './taxes';
 
 const d = (name: string, amount: number, type: 'pretax' | 'retirement' | 'aftertax') => ({ id: name, name, amount, type });
 
@@ -100,4 +100,13 @@ describe('Social Security wage base and other years', () => {
     expect(paycheckTaxes(3000, DEFAULT_TAX_SETTINGS, { year: 2027 }).tablesYear).toBe(2026);
   });
   it('pays nothing on a $0 paycheck', () => expect(paycheckTaxes(0, DEFAULT_TAX_SETTINGS, { year: 2026 }).net).toBe(0));
+});
+
+describe('take-home switch', () => {
+  it('hides take-home only when turned off', () => {
+    expect(takeHomeSettings(DEFAULT_TAX_SETTINGS)).toBe(DEFAULT_TAX_SETTINGS);
+    expect(takeHomeSettings({ ...DEFAULT_TAX_SETTINGS, showTakeHome: undefined })).not.toBeNull(); // older saved settings
+    expect(takeHomeSettings({ ...DEFAULT_TAX_SETTINGS, showTakeHome: false })).toBeNull();
+    expect(takeHomeSettings(null)).toBeNull();
+  });
 });
