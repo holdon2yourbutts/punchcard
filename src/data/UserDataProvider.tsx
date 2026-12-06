@@ -1,0 +1,57 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { addDays, localToday } from '../engine/dates';
+import { DEFAULT_LUNCH, DEFAULT_RULES } from '../engine/defaults';
+import { PAY_CODES } from '../engine/payCodes';
+import { getPayPeriod, shiftPayPeriod } from '../engine/payPeriod';
+import type { RateChange } from '../engine/rates';
+import { resolveSchedules, type ScheduleSet } from '../engine/schedule';
+import { saveRates, saveSchedules, watchRates, watchSchedules } from './store';
+import { useLiveDays } from './useLiveDays';
+import { UserDataContext, type UserData } from './userData';
+
+/** The days kept live: the day before the previous pay period through the end of the next one. */
+function dayWindow(today: string) {
+  const current = getPayPeriod(today);
+  return { start: addDays(shiftPayPeriod(current, -1).start, -1), end: shiftPayPeriod(current, 1).end };
+}
+
+/** Keeps the user's rates, schedules and nearby days live (from the device copy first, then the server). */
+export function UserDataProvider({ uid, children }: { uid: string; children: ReactNode }) {
+  const [rates, setRates] = useState<RateChange[] | null>(null);
+  const [scheduleSet, setScheduleSet] = useState<ScheduleSet | null>(null);
+  const [error, setError] = useState('');
+  const today = localToday();
+  const range = useMemo(() => dayWindow(today), [today]);
+  const live = useLiveDays(uid, range.start, range.end);
+
+  useEffect(() => {
+    const fail = (e: Error) => {
+      console.error(e);
+      setError("Couldn't load your settings. Check your connection, and that the Firestore rules are published.");
+    };
+    const stopRates = watchRates(uid, setRates, fail);
+    const stopSchedules = watchSchedules(uid, setScheduleSet, fail);
+    return () => {
+      stopRates();
+      stopSchedules();
+    };
+  }, [uid]);
+
+  const value = useMemo((): UserData | null => {
+    if (!rates || !scheduleSet) return null;
+    const schedules = resolveSchedules(scheduleSet);
+    return {
+      uid,
+      rates,
+      scheduleSet,
+      schedules,
+      env: { schedules, rates, today, ctx: { codes: PAY_CODES, rules: DEFAULT_RULES, lunch: DEFAULT_LUNCH } },
+      window: { ...live, ...range },
+      saveRates: (r) => saveRates(uid, r),
+      saveScheduleSet: (s) => saveSchedules(uid, s),
+    };
+  }, [uid, rates, scheduleSet, today, live, range]);
+
+  if (!value) return error ? <p className="warn">{error}</p> : <p className="muted">Loading…</p>;
+  return <UserDataContext.Provider value={value}>{children}</UserDataContext.Provider>;
+}

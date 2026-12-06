@@ -1,0 +1,184 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_LUNCH, DEFAULT_RULES } from './defaults';
+import { PAY_CODES } from './payCodes';
+import { nextPaycheckPeriod, payPeriodsPaidIn } from './payPeriod';
+import { buildDay, calculateDates, calculatePaychecks, type DayEnv } from './period';
+import { rateOn } from './rates';
+import { resolveSchedules, type ScheduleDay } from './schedule';
+import type { DayRecord } from './types';
+
+const W: ScheduleDay = { off: false, start: '14:00', end: '22:30' };
+const O: ScheduleDay = { off: true };
+const ctx = { codes: PAY_CODES, rules: DEFAULT_RULES, lunch: DEFAULT_LUNCH };
+const rates = [{ from: '2000-01-01', rate: 30 }, { from: '2026-12-10', rate: 40 }];
+// Mon 2026-11-30 start, 5 on / 2 off; today is Tue 12/8.
+const env: DayEnv = {
+  schedules: resolveSchedules({ firstStart: '2026-11-30', schedules: [{ id: 'A', name: 'A', endDate: null, cycleLength: 7, pattern: [W, W, W, W, W, O, O] }] }),
+  rates,
+  today: '2026-12-08',
+  ctx,
+};
+const worked = (inn: string, out: string): DayRecord => ({ punches: [{ in: inn, out }], entries: [] });
+
+describe('rateOn', () => {
+  it('uses the latest change on or before the date', () => {
+    expect(rateOn(rates, '2026-12-09')).toBe(30);
+    expect(rateOn(rates, '2026-12-10')).toBe(40);
+    expect(rateOn([{ from: '2026-01-01', rate: 25 }], '2025-06-01')).toBe(25); // before the first change
+    expect(rateOn([], '2026-01-01')).toBe(0);
+  });
+});
+
+describe('buildDay', () => {
+  it('takes the day type and shift from the schedule', () => {
+    const b = buildDay('2026-12-01', worked('14:00', '22:30'), env);
+    expect(b.input.dayType).toBe('workday');
+    expect(b.input.schedule).toEqual({ start: '14:00', end: '22:30' });
+    expect(b.projected).toBe(false);
+  });
+  it('projects today and later from the schedule when nothing is logged', () => {
+    const b = buildDay('2026-12-08', null, env);
+    expect(b.projected).toBe(true);
+    expect(b.input.punches).toEqual([{ in: '14:00', out: '22:30' }]);
+  });
+  it('flags a past scheduled workday with nothing logged', () => {
+    const b = buildDay('2026-12-07', { punches: [{ in: '', out: '' }], entries: [] }, env);
+    expect(b.unlogged).toBe(true);
+    expect(b.input.punches).toEqual([]);
+  });
+  it("doesn't flag days off or days with a pay code logged", () => {
+    expect(buildDay('2026-12-05', null, env).unlogged).toBe(false);
+    expect(buildDay('2026-12-07', { punches: [], entries: [{ code: 'PTO', start: '14:00', end: '22:30' }] }, env).unlogged).toBe(false);
+  });
+  it('lets an override replace the day type and shift', () => {
+    const b = buildDay('2026-12-09', { punches: [], entries: [], override: { dayType: 'dayOff1', schedule: null } }, env);
+    expect(b.input.dayType).toBe('dayOff1');
+    expect(b.input.schedule).toBeUndefined();
+    expect(b.projected).toBe(false);
+    expect(b.overridden).toBe(true);
+  });
+});
+
+describe('projecting a future log', () => {
+  const entriesOnly = (...entries: DayRecord['entries']): DayRecord => ({ punches: [{ in: '', out: '' }], entries });
+  const one = (date: string, record: DayRecord) => calculateDates([date], new Map([[date, record]]), env)[0];
+  const hours = (d: ReturnType<typeof one>) => Object.fromEntries(d.result.totals.map((t) => [t.code, t.hours]));
+
+  it('pays OT logged ahead of time on a future workday, as if worked', () => {
+    const d = one('2026-12-09', entriesOnly({ code: 'VOT', start: '06:00', end: '14:30' }));
+    expect(d.projected).toBe(true);
+    expect(d.input.punches).toEqual([{ in: '06:00', out: '22:30' }]);
+    expect(hours(d)).toEqual({ DT: 3.5, REG: 7.5, VOT: 4.5 }); // same as punching 06:00–22:30
+    expect(d.result.grossPay).toBe((7.5 + 4.5 * 1.5 + 3.5 * 2) * 30);
+    expect(d.scheduledPay).toBe(240);
+  });
+
+  it('pays OT logged on a future day off', () => {
+    const d = one('2026-12-12', entriesOnly({ code: 'VOT', start: '06:00', end: '12:00' }));
+    expect(d.projected).toBe(true);
+    expect(d.result.grossPay).toBe(5.5 * 1.5 * 40); // after the 12/10 raise
+  });
+
+  it("doesn't pay PTO time twice", () => {
+    const d = one('2026-12-09', entriesOnly({ code: 'PTO', start: '14:00', end: '22:30' }));
+    expect(d.input.punches).toEqual([]);
+    expect(Object.keys(hours(d))).toEqual(['PTO']);
+  });
+
+  it('counts the day as actual once punches are added', () => {
+    const d = one('2026-12-09', { punches: [{ in: '14:00', out: '22:30' }], entries: [{ code: 'VOT', start: '06:00', end: '14:30' }] });
+    expect(d.projected).toBe(false);
+    expect(d.result.grossPay).toBe(240); // VOT time outside the punches isn't paid
+  });
+
+  it('projects an adjusted shift instead of the usual one', () => {
+    const d = one('2026-12-09', { punches: [], entries: [], override: { schedule: { start: '09:00', end: '17:30' } } });
+    expect(d.projected).toBe(true);
+    expect(d.input.punches).toEqual([{ in: '09:00', out: '17:30' }]);
+    expect(hours(d)).toEqual({ REG: 8 });
+    expect(d.result.grossPay).toBe(d.scheduledPay); // same length as the 14:00–22:30 shift
+  });
+
+  it('pays an adjusted shift as REG, and time outside it is not REG', () => {
+    const d = one('2026-12-07', { punches: [{ in: '09:00', out: '19:30' }], entries: [], override: { schedule: { start: '09:00', end: '17:30' } } });
+    expect(hours(d)).toEqual({ REG: 8 });
+    expect(d.result.warnings.some((w) => w.includes('120 punched min with no code'))).toBe(true);
+  });
+
+  it('projects a future HOL day as the holiday only, and counts a past one as logged', () => {
+    const future = one('2026-12-09', entriesOnly({ code: 'HOL', start: '', end: '' }));
+    expect(future.projected).toBe(true);
+    expect(hours(future)).toEqual({ HOL: 8 });
+    const past = one('2026-12-07', entriesOnly({ code: 'HOL', start: '', end: '' }));
+    expect(past.unlogged).toBe(false);
+    expect(past.result.grossPay).toBe(240);
+  });
+
+  it('adds hours-only training to a projected shift', () => {
+    const d = one('2026-12-09', entriesOnly({ code: 'TRO', start: '', end: '', hours: 2 }));
+    expect(hours(d)).toEqual({ REG: 8, TRO: 2 });
+  });
+
+  it("doesn't project past days", () => {
+    const d = one('2026-12-07', entriesOnly({ code: 'VOT', start: '06:00', end: '14:30' }));
+    expect(d.projected).toBe(false);
+    expect(d.unlogged).toBe(false);
+    expect(d.result.grossPay).toBe(0);
+  });
+});
+
+describe('calculateDates', () => {
+  it('pays logged, projected and unlogged days, using the rate in effect each day', () => {
+    const records = new Map([['2026-12-04', worked('14:00', '22:30')]]);
+    const days = calculateDates(['2026-12-04', '2026-12-07', '2026-12-09', '2026-12-10'], records, env);
+    expect(days.map((d) => d.result.grossPay)).toEqual([8 * 30, 0, 8 * 30, 8 * 40]);
+    expect(days.map((d) => d.projected)).toEqual([false, false, true, true]);
+  });
+});
+
+describe('calculatePaychecks', () => {
+  const noSchedule: DayEnv = { ...env, schedules: [], today: '2027-01-01' };
+  const records = new Map<string, DayRecord>([
+    ['2026-12-15', { punches: [{ in: '06:00', out: '12:00' }], entries: [{ code: 'VOT', start: '06:00', end: '12:00' }], override: { dayType: 'dayOff1' } }],
+    ['2026-12-16', { punches: [{ in: '06:00', out: '12:00' }], entries: [{ code: 'MOT', start: '06:00', end: '12:00' }], override: { dayType: 'dayOff2' } }],
+  ]);
+
+  it('carries 1st-day-off OT into a 2nd day off in the next pay period', () => {
+    const [check] = calculatePaychecks([{ start: '2026-12-16', end: '2026-12-31' }], records, noSchedule);
+    const dec16 = check.days[0];
+    expect(dec16.result.segments[0].multiplier).toBe(2);
+    expect(check.summary.gross).toBe(5.5 * 2 * 40);
+    expect(check.payDate).toBe('2027-01-05');
+  });
+
+  it('adds up totals by pay code across periods', () => {
+    const checks = calculatePaychecks([{ start: '2026-12-01', end: '2026-12-15' }, { start: '2026-12-16', end: '2026-12-31' }], records, noSchedule);
+    expect(checks[0].summary.totals).toEqual([{ code: 'VOT', hours: 5.5, multiplier: 1.5, pay: 5.5 * 1.5 * 40, kind: 'worked' }]);
+    expect(checks[1].summary.otHours).toBe(5.5);
+  });
+
+  it('splits actual, projected and scheduled pay', () => {
+    const [check] = calculatePaychecks([{ start: '2026-12-01', end: '2026-12-15' }], new Map([['2026-12-01', worked('14:00', '22:30')]]), env);
+    // Actual: 12/1. Unlogged (0): 12/2–12/4, 12/7. Projected: 12/8, 12/9 at $30; 12/10, 12/11, 12/14, 12/15 at $40.
+    expect(check.summary.actualGross).toBe(240);
+    expect(check.summary.projectedGross).toBe(2 * 240 + 4 * 320);
+    expect(check.summary.unloggedDates).toEqual(['2026-12-02', '2026-12-03', '2026-12-04', '2026-12-07']);
+    // Scheduled: all 11 workdays worked as scheduled, 7 at $30 and 4 at $40.
+    expect(check.summary.scheduledGross).toBe(7 * 240 + 4 * 320);
+    expect(check.days.find((d) => d.date === '2026-12-05')?.scheduledPay).toBe(0);
+  });
+});
+
+describe('paychecks', () => {
+  it('finds the next paycheck', () => {
+    expect(nextPaycheckPeriod('2026-12-03')).toEqual({ start: '2026-11-16', end: '2026-11-30' }); // paid Fri 12/4
+    expect(nextPaycheckPeriod('2026-12-04')).toEqual({ start: '2026-11-16', end: '2026-11-30' });
+    expect(nextPaycheckPeriod('2026-12-05')).toEqual({ start: '2026-12-01', end: '2026-12-15' }); // paid Fri 12/18
+  });
+  it('lists the 24 periods paid in a year, starting with the previous December 16th', () => {
+    const periods = payPeriodsPaidIn(2027);
+    expect(periods).toHaveLength(24);
+    expect(periods[0]).toEqual({ start: '2026-12-16', end: '2026-12-31' });
+    expect(periods.at(-1)).toEqual({ start: '2027-12-01', end: '2027-12-15' });
+  });
+});

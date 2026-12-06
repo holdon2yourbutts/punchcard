@@ -1,0 +1,119 @@
+// Firestore reads and writes. Everything a user owns lives under users/{uid}; firestore.rules locks it to them.
+//
+//   users/{uid}                    profile: rates (base rate history)
+//   users/{uid}/config/schedules   ScheduleSet: firstStart + schedules in date order
+//   users/{uid}/days/{YYYY-MM-DD}  DayRecord: punches, entries, optional override
+import { collection, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, type DocumentData } from 'firebase/firestore';
+import { db } from '../firebase';
+import { isDate } from '../engine/dates';
+import { sortRates, type RateChange } from '../engine/rates';
+import { CYCLE_LENGTHS, DEFAULT_CYCLE_LENGTH, resizePattern, type Schedule, type ScheduleDay, type ScheduleSet } from '../engine/schedule';
+import type { DayOverride, DayRecord, DayType, LogEntry, Punch } from '../engine/types';
+
+const userRef = (uid: string) => doc(db, 'users', uid);
+const schedulesRef = (uid: string) => doc(db, 'users', uid, 'config', 'schedules');
+const daysCol = (uid: string) => collection(db, 'users', uid, 'days');
+const dayRef = (uid: string, date: string) => doc(db, 'users', uid, 'days', date);
+
+const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
+const DAY_TYPES: DayType[] = ['workday', 'dayOff1', 'dayOff2'];
+
+// ---- Days ----
+
+function dayFromDoc(d: DocumentData): DayRecord {
+  let override: DayOverride | undefined;
+  if (d.override) {
+    override = {
+      dayType: DAY_TYPES.includes(d.override.dayType) ? d.override.dayType : undefined,
+      schedule: d.override.schedule === null ? null : d.override.schedule?.start !== undefined ? { start: d.override.schedule.start, end: d.override.schedule.end } : undefined,
+    };
+  } else if (d.dayType || d.schedule) {
+    // Saved before schedules existed: day type and shift were typed in for that day, so keep them as an override.
+    override = {
+      dayType: DAY_TYPES.includes(d.dayType) ? d.dayType : undefined,
+      schedule: d.schedule?.start && d.schedule?.end ? { start: d.schedule.start, end: d.schedule.end } : undefined,
+    };
+  }
+  return { punches: arr<Punch>(d.punches), entries: arr<LogEntry>(d.entries), override };
+}
+
+/**
+ * Every saved day from `start` to `end`, inclusive, keyed by date — live. The first call comes straight from the
+ * copy on this device (`fromCache: true`), then again once the server has answered, then on every change.
+ * (getDocs would wait for the server every time, which is slow on mobile data.)
+ */
+export function watchDays(
+  uid: string,
+  start: string,
+  end: string,
+  onData: (records: Map<string, DayRecord>, fromCache: boolean) => void,
+  onError: (e: Error) => void,
+) {
+  const q = query(daysCol(uid), where(documentId(), '>=', start), where(documentId(), '<=', end));
+  return onSnapshot(q, { includeMetadataChanges: true }, (snap) => onData(new Map(snap.docs.map((d) => [d.id, dayFromDoc(d.data())])), snap.metadata.fromCache), onError);
+}
+
+export function saveDay(uid: string, date: string, day: DayRecord): Promise<void> {
+  const o = day.override;
+  const override = o && (o.dayType !== undefined || o.schedule !== undefined) ? o : undefined;
+  return setDoc(dayRef(uid, date), { punches: day.punches, entries: day.entries, override: override ?? null, updatedAt: serverTimestamp() });
+}
+
+// ---- Profile (base rate history) ----
+
+export const DEFAULT_RATES: RateChange[] = [{ from: '2000-01-01', rate: 30 }];
+
+function ratesFromDoc(d: DocumentData | undefined): RateChange[] {
+  const rates = arr<RateChange>(d?.rates).filter((r) => isDate(r.from) && typeof r.rate === 'number');
+  if (rates.length) return sortRates(rates);
+  if (typeof d?.baseRate === 'number') return [{ from: '2000-01-01', rate: d.baseRate }]; // saved before rate history
+  return DEFAULT_RATES;
+}
+
+export function watchRates(uid: string, onData: (rates: RateChange[]) => void, onError: (e: Error) => void) {
+  return onSnapshot(userRef(uid), (snap) => onData(ratesFromDoc(snap.data())), onError);
+}
+
+export function saveRates(uid: string, rates: RateChange[]): Promise<void> {
+  return setDoc(userRef(uid), { rates: sortRates(rates), updatedAt: serverTimestamp() }, { merge: true });
+}
+
+// ---- Schedules ----
+
+function scheduleDayFromDoc(d: DocumentData | undefined): ScheduleDay {
+  return d && d.off === false && typeof d.start === 'string' && typeof d.end === 'string' ? { off: false, start: d.start, end: d.end } : { off: true };
+}
+
+function scheduleSetFromDoc(d: DocumentData | undefined): ScheduleSet {
+  const schedules = arr<DocumentData>(d?.schedules).map((s, i): Schedule => {
+    const cycleLength = CYCLE_LENGTHS.includes(s.cycleLength) ? s.cycleLength : DEFAULT_CYCLE_LENGTH;
+    return {
+      id: typeof s.id === 'string' ? s.id : `s${i}`,
+      name: typeof s.name === 'string' ? s.name : `Schedule ${i + 1}`,
+      endDate: isDate(s.endDate) ? s.endDate : null,
+      cycleLength,
+      pattern: resizePattern(arr<DocumentData>(s.pattern).map(scheduleDayFromDoc), cycleLength),
+    };
+  });
+  return { firstStart: isDate(d?.firstStart) ? d.firstStart : null, schedules };
+}
+
+export function watchSchedules(uid: string, onData: (set: ScheduleSet) => void, onError: (e: Error) => void) {
+  return onSnapshot(schedulesRef(uid), (snap) => onData(scheduleSetFromDoc(snap.data())), onError);
+}
+
+export function saveSchedules(uid: string, set: ScheduleSet): Promise<void> {
+  return setDoc(schedulesRef(uid), { ...set, updatedAt: serverTimestamp() });
+}
+
+// ---- Offline-aware writes ----
+
+/**
+ * Firestore applies a write to the device cache at once but only resolves when the server confirms it, which
+ * never happens offline. Report 'queued' after a short wait so the UI can say "saved on this device".
+ */
+export async function trackWrite(write: Promise<void>, onLater: (ok: boolean) => void, waitMs = 2500): Promise<'saved' | 'queued'> {
+  const outcome = await Promise.race([write.then(() => 'saved' as const), new Promise<'queued'>((r) => setTimeout(() => r('queued'), waitMs))]);
+  if (outcome === 'queued') write.then(() => onLater(true), (e) => { console.error('write failed', e); onLater(false); });
+  return outcome;
+}

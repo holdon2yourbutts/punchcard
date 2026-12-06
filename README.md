@@ -1,0 +1,77 @@
+# Punchcard
+
+Log work hours and project pay with pay codes and pay rules. React + TypeScript + Vite PWA, with Google sign-in and Firestore storage.
+
+```bash
+npm install
+npm test        # pay engine unit tests
+npm run dev     # http://localhost:5173 (needs .env.local, see below)
+```
+
+## Firebase setup
+1. Create a project at [console.firebase.google.com](https://console.firebase.google.com) (Google Analytics is optional).
+2. On the project overview, click the web icon (`</>`), register an app, and copy its `firebaseConfig` values into `.env.local` (copy `.env.example` first). `*.local` is gitignored.
+3. **Authentication → Sign-in method → Google**: enable it and choose a support email. `localhost` is allowed by default; add your deployed domain under **Authorized domains** later.
+4. **Firestore Database → Create database** in production mode. Pick the region carefully; it can't be changed.
+5. Publish the security rules in `firestore.rules`, either by pasting them into **Firestore → Rules → Publish**, or with the CLI:
+   ```bash
+   npx firebase-tools login
+   npx firebase-tools deploy --only firestore:rules --project <your-project-id>
+   ```
+   Until the rules are published, production mode blocks every read and write, and the app shows "Couldn't load this day".
+
+## Deploy (Firebase Hosting)
+One-time setup:
+```bash
+npx firebase-tools login
+npx firebase-tools use --add      # pick your project; writes .firebaserc
+```
+Each release:
+```bash
+npm run deploy                    # tests, builds with .env.local, deploys the site and Firestore rules
+```
+The app is served at `https://<project-id>.web.app`. `firebase.json` stops browsers caching `index.html` and the service worker, so installed copies pick up new releases (on the next launch after an update downloads).
+
+## Data
+Everything a user owns lives under `users/{uid}`, and the rules allow only that user to read or write it.
+
+| Path | Contents |
+|---|---|
+| `users/{uid}` | profile: `rates` (base rate history, `[{from, rate}]`) |
+| `users/{uid}/config/schedules` | `firstStart` + `schedules` in date order (`name`, `endDate`, `cycleLength`, `pattern`) |
+| `users/{uid}/days/{YYYY-MM-DD}` | one day: `punches`, `entries`, optional `override` (`dayType`, `schedule`) |
+
+- The day editor saves 0.8 s after the last edit, and immediately when you change dates or leave the page. Opening a date without editing doesn't create a document.
+- Days saved before schedules existed still load: their typed-in day type and shift become that day's override. A profile with only `baseRate` loads as a one-entry rate history.
+- Firestore keeps a copy on the device (`persistentLocalCache`), so the app opens and saves offline and syncs later. The save status says "Saved on this device" until the server confirms.
+
+## Screens
+- **Pay** (home): next paycheck, then one pay period at a time (Prev / Next) with its pay date, each day's shift, hours and pay, totals by pay code, and a warning for past scheduled workdays with nothing logged.
+  - **Scheduled** pay is what working exactly the schedule would pay. **Actual** is days that are done. **Projected** is days from today on with no punches yet.
+  - A projected day assumes the scheduled shift plus everything already in its log is worked (`src/engine/project.ts`). Paid non-worked codes like PTO are left out of the assumed punches so they aren't paid twice. Once the day has punches it counts as actual, and only punched time is paid.
+- **Day**: punches and log for one date. The day type and shift come from the schedule; tick "Adjusted schedule today" to change them for that date (an adjusted shift is paid as REG; time outside it needs its own code; the day shows an "adjusted" tag on the Pay screen). The 1st-day-off OT for the 2nd-day-off rule is worked out from the day before.
+- **Schedules**: repeating cycles (1–8 weeks, 4 by default). Only the first schedule has a start date; each later one starts the day after the previous one ends. Days off must come in pairs within a cycle (including across the wrap from the last cycle day to the first). The 1st/2nd day off count starts over at each schedule, so a change can make 3–4 days off in a row.
+- **Year**: totals by pay date (how payroll and the W-2 count them, so Dec 16–31 counts toward the next year): paid so far, projected for the year, every paycheck, and totals by pay code.
+- **Settings**: base rate history. A raise applies from its date on.
+
+## Pay periods (`src/engine/payPeriod.ts`, `src/engine/period.ts`)
+- Periods are the 1st–15th (paid the 20th) and the 16th–end of month (paid the 5th of the next month). A pay date on a weekend or a Federal Reserve bank holiday moves to the business day before.
+- Periods are calculated with the day before them, so OT on a 1st day off at the end of one period carries into a 2nd day off at the start of the next.
+
+## How pay is calculated (`src/engine/calculate.ts`)
+1. Punches, schedule and log entries go onto one timeline (overnight shifts are handled).
+2. **Unpaid** codes (LWOP, etc.) remove their time first. They win over everything except that a worked trade (STW, PSTW, TTW) beats STO/PSTO where they overlap. Unpaid time doesn't count toward 12 hours or the OT trigger.
+3. Each punched minute goes to the highest-paying code covering it, or REG if scheduled. Punches outside the schedule with no code aren't paid. A full shift trade (**STW**) or a time trade (**TTW**, swapping schedules for the day) replaces your own shift that day, so only logged time is paid; a partial trade (**PSTW**) is paid on top of your scheduled hours.
+4. **Paid non-worked** codes (PTO, jury, holiday) pay their own time.
+   - **Hours instead of times:** a log entry can give hours instead of a range (`ONW 5`, `TVL-PAID 5`, `TRO 2`). It's paid as written at the code's rate, with no punches needed and no lunch taken out. Hours-only OT still counts toward the 4-hr trigger and 12-hr double time, after timed hours.
+   - **A paid non-worked code alone** (`HOL`, `PTO`) is 8 hrs at the regular rate. A future day logged that way is projected as a day off.
+5. **Lunches** come out of each block of 4+ hrs, at that block's rate (`1 + floor((block hrs − 4) / 8)`). NLR/NLO/NLD each cancel one.
+6. **Double time**: with 4+ hrs OT, paid hours count REG first, then OT blocks in time order. OT past 12 paid hrs moves to its DT code (TRO → TRD, VOT → DT).
+7. Hours round to tenths per code, like payroll. Punched time with no code or schedule is not paid.
+
+Rules live in `src/engine/defaults.ts`, codes in `src/engine/payCodes.ts`.
+
+## Next
+- Editors for pay codes and rules (still hard-coded in `src/engine/payCodes.ts` and `src/engine/defaults.ts`)
+- Compare a period against the actual paycheck, by pay code
+- Export a period as CSV or PDF
