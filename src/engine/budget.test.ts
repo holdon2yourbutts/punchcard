@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arrivalDate, billsDue, paycheckArrival, cashFlow, EMPTY_BUDGET, monthIncome, incomeDue, monthlyAmount, nextOccurrence, occurrences, setPaid, type Bill, type Income, type Recurrence } from './budget';
+import { arrivalDate, billsDue, paycheckArrival, cashFlow, cashFlowMonth, EMPTY_BUDGET, monthIncome, incomeDue, monthlyAmount, nextOccurrence, occurrences, setPaid, type Bill, type Income, type Recurrence } from './budget';
 
 const rec = (frequency: Recurrence['frequency'], start: string, end: string | null = null): Recurrence => ({ frequency, start, end });
 const dates = (r: Recurrence, from: string, to: string, early = false) => occurrences(r, from, to, early).map((o) => o.date);
@@ -144,5 +144,21 @@ describe('deposited a day early by the bank', () => {
     expect(paycheckArrival({ start: '2027-03-16', end: '2027-03-31' }, true)).toBe('2027-04-02'); // Mon 4/5 → Sun 4/4, Sat 4/3 → Fri 4/2
     expect(paycheckArrival({ start: '2026-12-01', end: '2026-12-15' }, true)).toBe('2026-12-18'); // Sun 12/20 → paid Fri 12/18
     expect(paycheckArrival({ start: '2026-12-01', end: '2026-12-15' }, false)).toBe('2026-12-18');
+  });
+});
+
+describe('autopay', () => {
+  const car: Bill = { id: 'c', name: 'Car', amount: 300, recurrence: rec('monthly', '2026-01-05'), paid: [], autopay: true, added: '2026-11-01' };
+  it('counts as paid from the due date on, and never shows overdue', () => {
+    expect(billsDue([car], '2026-12-01', '2027-01-31', '2026-12-08').map((b) => `${b.due} ${b.paid} ${!!b.auto}`)).toEqual([
+      '2026-12-05 true true',
+      '2027-01-05 false false',
+    ]);
+    const g = cashFlowMonth('2026-12-08', [], { bills: [car], incomes: [] });
+    expect(g.rows.map((r) => r.date)).toEqual([]); // 12/5 is paid, so it isn't carried as overdue
+  });
+  it('a bill ticked paid by hand stays a hand tick', () => {
+    expect(billsDue([{ ...car, paid: ['2026-12-05'] }], '2026-12-01', '2026-12-31', '2026-12-08')[0]).toMatchObject({ paid: true });
+    expect(billsDue([{ ...car, paid: ['2026-12-05'] }], '2026-12-01', '2026-12-31', '2026-12-08')[0].auto).toBeUndefined();
   });
 });

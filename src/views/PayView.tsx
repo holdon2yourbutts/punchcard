@@ -5,6 +5,7 @@ import type { CodeTotal } from '../engine/types';
 import CodeDaysDialog from '../ui/CodeDaysDialog';
 import PeriodPicker from '../ui/PeriodPicker';
 import Fold from '../ui/Fold';
+import PayslipCheck from '../ui/PayslipCheck';
 import { paycheckTaxes, takeHomeSettings } from '../engine/taxes';
 import { paycheckArrival } from '../engine/budget';
 import TaxBreakdown from '../ui/TaxBreakdown';
@@ -95,6 +96,13 @@ export default function PayView({ period: periodParam }: { period?: string }) {
                 )}
               </Fold>
             )}
+
+            <PayslipCheck
+              key={period.start}
+              periodStart={period.start}
+              appGross={check.summary.gross}
+              appNet={tax?.showTakeHome !== false && taxes ? taxes.net : null}
+            />
 
             {!schedules.length && <p className="warn"><a href={href({ view: 'schedules' })}>Add a schedule</a> to see day types, scheduled pay and projections.</p>}
             {check.summary.unloggedDates.length > 0 && (

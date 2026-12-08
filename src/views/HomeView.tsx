@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { paycheckArrival, cashFlowMonth, monthAfter, monthIncome, monthTitle, monthlyAmount, setPaid, type BillDue, type CheckAmount } from '../engine/budget';
 import { addDays, parseDate, ymd } from '../engine/dates';
-import { getPayPeriod } from '../engine/payPeriod';
+import { getPayPeriod, nextPaycheckPeriod, shiftPayPeriod } from '../engine/payPeriod';
+import TrendTiles from '../ui/TrendTiles';
 import type { Paycheck } from '../engine/period';
 import { paycheckTaxes, takeHomeSettings } from '../engine/taxes';
 import { usePaychecks } from '../data/usePaychecks';
@@ -11,6 +12,8 @@ import { href } from '../ui/route';
 import { NextPaycheck } from './PayView';
 import MonthPicker from '../ui/MonthPicker';
 
+/** Paychecks in the trend tiles. */
+const TREND_CHECKS = 6;
 /** Months Coming up can show: this one and the next 11. */
 const MONTHS = 12;
 
@@ -23,6 +26,8 @@ export default function HomeView() {
   const today = env.today;
   const [y, m] = parseDate(today);
   const { paychecks: monthChecks } = usePaychecks(firstCheckPeriod([y, m]), 2);
+  // The last paychecks already paid, for the trend tiles.
+  const { paychecks: trendChecks } = usePaychecks(shiftPayPeriod(nextPaycheckPeriod(today), -TREND_CHECKS).start, TREND_CHECKS);
   /** Coming up's month, as months after this one. */
   const [offset, setOffset] = useState(0);
   const { paychecks: shownChecks } = usePaychecks(firstCheckPeriod(monthAfter(today, offset)), 2);
@@ -81,6 +86,11 @@ export default function HomeView() {
       </section>
 
       <section className="card">
+        <h2>Last {TREND_CHECKS} paychecks</h2>
+        {trendChecks ? <TrendTiles paychecks={trendChecks.filter((c) => c.payDate < today && c.summary.projectedGross === 0)} /> : <p className="muted">Loading…</p>}
+      </section>
+
+      <section className="card">
         <h2>Coming up</h2>
         <MonthPicker label={monthTitle(today, offset)} offset={offset} months={MONTHS} start={[y, m]} onPick={setOffset} />
         {empty && (
@@ -103,7 +113,7 @@ export default function HomeView() {
                     <li key={r.key} className={`${r.kind}${r.bill?.paid ? ' paid' : ''}${r.bill && !r.bill.paid && r.date < today ? ' overdue' : ''}`}>
                       {r.bill ? (
                         <label className="check flow-check">
-                          <input type="checkbox" checked={r.bill.paid} onChange={() => togglePaid(r.bill!)} aria-label={`${r.label} paid`} />
+                          <input type="checkbox" checked={r.bill.paid} disabled={r.bill.auto} onChange={() => togglePaid(r.bill!)} aria-label={`${r.label} paid${r.bill.auto ? ' by autopay' : ''}`} />
                         </label>
                       ) : (
                         <span className="flow-icon" aria-hidden>＋</span>
@@ -113,7 +123,8 @@ export default function HomeView() {
                         <span className="muted small">
                           {fmtDate(r.date)}
                           {r.bill && !r.bill.paid && r.date < today && ' · overdue'}
-                          {r.bill?.paid && ' · paid'}
+                          {r.bill?.paid && (r.bill.auto ? ' · autopay' : ' · paid')}
+                          {r.bill && !r.bill.paid && r.bill.bill.autopay && ' · autopay'}
                         </span>
                       </span>
                       <span className="flow-amount">{r.kind === 'bill' ? '−' : '+'}{money(r.amount)}</span>

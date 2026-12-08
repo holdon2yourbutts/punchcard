@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Paycheck } from '../engine/period';
 import { rateOn, type RateChange } from '../engine/rates';
 import { fmtDate, money } from './format';
+import { payTypes } from '../engine/payTypes';
 
 /** Pay types, bottom to top, in the reference palette's fixed categorical order (validated adjacent, light and dark). */
 const TYPES = [
@@ -10,17 +11,6 @@ const TYPES = [
   { key: 'dt', label: 'Double time 2x+', slot: 'c3' },
   { key: 'other', label: 'Time off & premiums', slot: 'c4' },
 ] as const;
-type TypeKey = (typeof TYPES)[number]['key'];
-
-/** One paycheck's gross split by pay type. Adds up to the gross exactly ("other" takes paid time off and premiums). */
-export function payTypes(c: Paycheck): Record<TypeKey, number> {
-  const worked = c.summary.totals.filter((t) => t.kind === 'worked');
-  const sum = (pred: (m: number) => boolean) => worked.filter((t) => pred(t.multiplier)).reduce((s, t) => s + t.pay, 0);
-  const straight = sum((m) => m <= 1);
-  const ot = sum((m) => m > 1 && m < 2);
-  const dt = sum((m) => m >= 2);
-  return { straight, ot, dt, other: Math.max(0, c.summary.gross - straight - ot - dt) };
-}
 
 const isProjected = (c: Paycheck) => c.summary.projectedGross > 0;
 const MONTH_LETTER = 'JFMAMJJASOND';
@@ -49,7 +39,7 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
 /** A column per paycheck, stacked by pay type; projected paychecks lighter. Tap a column to read it. */
 export function PaycheckColumns({ paychecks }: { paychecks: Paycheck[] }) {
   const [active, setActive] = useState<number | null>(null);
-  const rows = paychecks.map((c) => ({ c, types: payTypes(c) }));
+  const rows = paychecks.map((c) => ({ c, types: payTypes(c.summary) }));
   const top = niceMax(Math.max(...paychecks.map((c) => c.summary.gross), 1));
   const gridlines = [0, top / 2, top];
   const shown = active !== null ? rows[active] : null;

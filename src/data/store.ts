@@ -1,10 +1,11 @@
 // Firestore reads and writes. Everything a user owns lives under users/{uid}; firestore.rules locks it to them.
 //
-//   users/{uid}                    profile: rates (base rate history), tax (W-4, DE 4, deductions)
+//   users/{uid}                    profile: rates (base rate history), tax (W-4, DE 4, deductions), payslips (actual amounts by period)
 //   users/{uid}/config/schedules   ScheduleSet: firstStart + schedules in date order
 //   users/{uid}/config/budget      Budget: bills and other income
 //   users/{uid}/days/{YYYY-MM-DD}  DayRecord: punches, entries, optional override
-import { collection, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, type DocumentData } from 'firebase/firestore';
+import { collection, deleteField, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, type DocumentData } from 'firebase/firestore';
+import type { Payslip, Payslips } from '../engine/payslips';
 import { db } from '../firebase';
 import { isDate } from '../engine/dates';
 import { sortRates, type RateChange } from '../engine/rates';
@@ -111,10 +112,28 @@ function taxFromDoc(d: DocumentData | undefined): TaxSettings | null {
 export interface Profile {
   rates: RateChange[];
   tax: TaxSettings | null;
+  payslips: Payslips;
+}
+
+function payslipsFromDoc(d: DocumentData | undefined): Payslips {
+  const out: Payslips = {};
+  for (const [k, v] of Object.entries(d ?? {})) {
+    if (isDate(k) && v && typeof v.gross === 'number') out[k] = { gross: v.gross, net: typeof v.net === 'number' ? v.net : null };
+  }
+  return out;
 }
 
 export function watchProfile(uid: string, onData: (p: Profile) => void, onError: (e: Error) => void) {
-  return onSnapshot(userRef(uid), (snap) => onData({ rates: ratesFromDoc(snap.data()), tax: taxFromDoc(snap.data()?.tax) }), onError);
+  return onSnapshot(
+    userRef(uid),
+    (snap) => onData({ rates: ratesFromDoc(snap.data()), tax: taxFromDoc(snap.data()?.tax), payslips: payslipsFromDoc(snap.data()?.payslips) }),
+    onError,
+  );
+}
+
+/** Save (or with null, remove) the payslip for the pay period starting `periodStart`. */
+export function savePayslip(uid: string, periodStart: string, slip: Payslip | null): Promise<void> {
+  return setDoc(userRef(uid), { payslips: { [periodStart]: slip ?? deleteField() }, updatedAt: serverTimestamp() }, { merge: true });
 }
 
 export function saveTax(uid: string, tax: TaxSettings): Promise<void> {
@@ -174,6 +193,7 @@ function budgetFromDoc(d: DocumentData | undefined): Budget {
       recurrence,
       paid: arr<unknown>(b.paid).filter(isDate),
       added: isDate(b.added) ? b.added : undefined,
+      autopay: b.autopay === true,
     }];
   });
   const incomes = arr<DocumentData>(d?.incomes).flatMap((x, i): Income[] => {

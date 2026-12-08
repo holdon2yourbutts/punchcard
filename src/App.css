@@ -157,6 +157,17 @@ label.check { flex-direction: row; align-items: center; gap: 10px; font-size: .9
 .cal-scale { gap: 3px; }
 .swatch.cal-projected { background: transparent; border: 1px dashed var(--muted); }
 
+/* Home trend tiles: label · value · change · sparkline (grey line, latest point in the accent) */
+.tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.tile-label { font-size: .75rem; color: var(--muted); }
+.tile-value { font-size: 1.4rem; font-weight: 600; }
+.tile-delta { font-size: .75rem; color: var(--muted); }
+.spark { display: block; margin-top: 4px; overflow: visible; }
+.spark-line { fill: none; stroke: var(--muted); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.spark-zero { stroke: var(--line); stroke-width: 1; }
+.spark-dot { fill: var(--viz-c1); stroke: var(--card); stroke-width: 2; }
+
 /* Day timeline: one bar, a stretch per code, 2px surface gaps, 4px corners */
 .timeline { margin: 4px 0 12px; }
 .timeline-track { position: relative; height: 28px; }

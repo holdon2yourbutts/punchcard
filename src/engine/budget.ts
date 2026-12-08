@@ -31,6 +31,8 @@ export interface Bill {
   paid: string[];
   /** When it was added: earlier due dates never show as overdue. */
   added?: string;
+  /** Paid automatically: counts as paid from its due date on, without ticking it. */
+  autopay?: boolean;
 }
 
 export interface Income {
@@ -151,6 +153,8 @@ export interface BillDue {
   bill: Bill;
   due: string;
   paid: boolean;
+  /** Paid by autopay (its due date has come), not ticked by hand. */
+  auto?: boolean;
 }
 
 export interface IncomeDue {
@@ -159,9 +163,16 @@ export interface IncomeDue {
   due: string;
 }
 
-export const billsDue = (bills: Bill[], from: string, to: string): BillDue[] =>
+/** Due dates from `from` to `to`. With `today`, autopay bills count as paid once their due date has come. */
+export const billsDue = (bills: Bill[], from: string, to: string, today?: string): BillDue[] =>
   bills
-    .flatMap((bill) => occurrences(bill.recurrence, from, to).map((o) => ({ bill, due: o.due, paid: bill.paid.includes(o.due) })))
+    .flatMap((bill) =>
+      occurrences(bill.recurrence, from, to).map((o): BillDue => {
+        const ticked = bill.paid.includes(o.due);
+        const auto = !ticked && !!bill.autopay && !!today && o.due <= today;
+        return { bill, due: o.due, paid: ticked || auto, ...(auto ? { auto } : {}) };
+      }),
+    )
     .sort((a, b) => a.due.localeCompare(b.due) || a.bill.name.localeCompare(b.bill.name));
 
 export const incomeDue = (incomes: Income[], from: string, to: string): IncomeDue[] =>
@@ -232,7 +243,7 @@ export function cashFlowMonth(today: string, checks: CheckAmount[], budget: Budg
   const rows: FlowRow[] = [
     ...checks.filter((c) => c.payDate >= from && c.payDate <= to).map((c): FlowRow => ({ key: `pay${c.payDate}`, date: c.payDate, label: c.label, amount: c.amount, kind: 'paycheck' })),
     ...incomeDue(budget.incomes, from, to).map((x): FlowRow => ({ key: `i${x.income.id}${x.due}`, date: x.date, label: x.income.name, amount: x.income.amount, kind: 'income' })),
-    ...billsDue(budget.bills, billsFrom, to)
+    ...billsDue(budget.bills, billsFrom, to, today)
       .filter((b) => b.due >= from || (!b.paid && (!b.bill.added || b.due >= b.bill.added))) // before `from`: only overdue ones
       .map((b): FlowRow => ({ key: `b${b.bill.id}${b.due}`, date: b.due, label: b.bill.name, amount: b.bill.amount, kind: 'bill', bill: b })),
   ].sort((a, b) => a.date.localeCompare(b.date) || Number(a.kind === 'bill') - Number(b.kind === 'bill'));

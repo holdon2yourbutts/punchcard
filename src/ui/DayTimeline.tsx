@@ -3,8 +3,8 @@ import { toMinutes } from '../engine/time';
 import type { DayResult, Segment } from '../engine/types';
 
 /** Rate classes, an ordinal blue ramp (validated light and dark); unpaid time is neutral. */
-export type RateClass = 'r1' | 'r15' | 'r2' | 'unpaid';
-export const rateClass = (s: { multiplier: number; kind: string }): RateClass =>
+type RateClass = 'r1' | 'r15' | 'r2' | 'unpaid';
+const rateClass = (s: { multiplier: number; kind: string }): RateClass =>
   s.kind === 'unpaid' ? 'unpaid' : s.multiplier >= 2 ? 'r2' : s.multiplier > 1 ? 'r15' : 'r1';
 const CLASS_LABEL: Record<RateClass, string> = { r1: '1x', r15: '1.5x', r2: '2x+', unpaid: 'Unpaid' };
 

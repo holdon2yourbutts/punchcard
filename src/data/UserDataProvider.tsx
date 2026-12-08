@@ -5,8 +5,9 @@ import { PAY_CODES } from '../engine/payCodes';
 import { getPayPeriod, shiftPayPeriod } from '../engine/payPeriod';
 import type { RateChange } from '../engine/rates';
 import { resolveSchedules, type ScheduleSet } from '../engine/schedule';
-import { saveBudget, saveRates, saveSchedules, saveTax, watchBudget, watchProfile, watchSchedules } from './store';
+import { saveBudget, savePayslip, saveRates, saveSchedules, saveTax, watchBudget, watchProfile, watchSchedules } from './store';
 import type { Budget } from '../engine/budget';
+import type { Payslips } from '../engine/payslips';
 import type { TaxSettings } from '../engine/taxes';
 import { useLiveDays } from './useLiveDays';
 import { UserDataContext, type UserData } from './userData';
@@ -23,6 +24,7 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
   const [tax, setTax] = useState<TaxSettings | null>(null);
   const [scheduleSet, setScheduleSet] = useState<ScheduleSet | null>(null);
   const [budget, setBudget] = useState<Budget | null>(null);
+  const [payslips, setPayslips] = useState<Payslips>({});
   const [error, setError] = useState('');
   const today = localToday();
   const range = useMemo(() => dayWindow(today), [today]);
@@ -38,6 +40,7 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
       (p) => {
         setRates(p.rates);
         setTax(p.tax);
+        setPayslips(p.payslips);
       },
       fail,
     );
@@ -66,8 +69,10 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
       saveScheduleSet: (s) => saveSchedules(uid, s),
       budget,
       saveBudget: (b) => saveBudget(uid, b),
+      payslips,
+      savePayslip: (start, slip) => savePayslip(uid, start, slip),
     };
-  }, [uid, rates, tax, scheduleSet, budget, today, live, range]);
+  }, [uid, rates, tax, scheduleSet, budget, payslips, today, live, range]);
 
   if (!value) return error ? <p className="warn">{error}</p> : <p className="muted">Loading…</p>;
   return <UserDataContext.Provider value={value}>{children}</UserDataContext.Provider>;

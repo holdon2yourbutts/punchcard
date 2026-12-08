@@ -10,13 +10,14 @@ import { PayBreakdown, VsScheduled } from '../ui/PaySummary';
 import { href, navigate } from '../ui/route';
 import YearPicker from '../ui/YearPicker';
 import Fold from '../ui/Fold';
+import { checkSlip } from '../engine/payslips';
 import { EffectiveRate, PaycheckColumns } from '../ui/YearCharts';
 import TotalsTable from '../ui/TotalsTable';
 import { MissingTablesWarning } from '../ui/TaxBreakdown';
 
 /** Year-to-date totals, grouped by pay date (how payroll and the W-2 count them). */
 export default function YearView({ year: yearParam }: { year?: number }) {
-  const { env, tax, rates } = useUserData();
+  const { env, tax, rates, payslips } = useUserData();
   const year = yearParam ?? parseDate(env.today)[0];
   const periods = useMemo(() => payPeriodsPaidIn(year), [year]);
   const { paychecks, error } = usePaychecks(periods[0].start, periods.length);
@@ -85,7 +86,17 @@ export default function YearView({ year: yearParam }: { year?: number }) {
                     </span>
                   </span>
                   <span className="dl-pay">
-                    <span>{money(c.summary.gross)}</span>
+                    <span>
+                      {money(c.summary.gross)}
+                      {payslips[c.period.start] && (() => {
+                        const k = checkSlip(c.summary.gross, takeHome ? takeHome[i].net : null, payslips[c.period.start]);
+                        return k.matches
+                          ? <span className="badge" title="Matches your payslip">✓ payslip</span>
+                          : Math.abs(k.gross) >= 1 || k.net === null
+                            ? <span className="badge warn-badge" title="App gross vs your payslip">{k.gross > 0 ? '+' : '−'}{money(Math.abs(k.gross))}</span>
+                            : <span className="badge warn-badge" title="App take-home vs your payslip">net {k.net > 0 ? '+' : '−'}{money(Math.abs(k.net))}</span>;
+                      })()}
+                    </span>
                     <span className="muted small">
                       {takeHome ? `${money(takeHome[i].net)} net` : `${c.summary.paidHours.toFixed(1)} h`}
                       {c.summary.scheduledGross > 0 && ` · sched ${money(c.summary.scheduledGross)}`}

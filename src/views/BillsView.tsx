@@ -16,7 +16,7 @@ const n = (v: string) => (v === '' ? 0 : Number(v));
 const rec = (r: Recurrence) => ({ frequency: r.frequency, start: r.start, end: r.end ?? null, monthDay: r.monthDay ?? null });
 const shape = (b: Budget) =>
   JSON.stringify({
-    bills: b.bills.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), added: x.added ?? null })),
+    bills: b.bills.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), added: x.added ?? null, autopay: !!x.autopay })),
     incomes: b.incomes.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), earlyOnHolidays: x.earlyOnHolidays, dayEarly: !!x.dayEarly })),
   });
 
@@ -120,10 +120,14 @@ export default function BillsView() {
       <Fold card title="Bills" summary={`${plural(draft.bills.length, 'bill')} · ≈ ${money(perMonth(draft.bills))} a month`}>
         <p className="muted small">≈ {money(perMonth(draft.bills))} a month. Tick bills off as paid on Home.</p>
         {draft.bills.map((b) => (
-          <Fold key={b.id} title={b.name || 'New bill'} summary={itemSummary(b.amount, b.recurrence)} open={fresh.includes(b.id)}>
+          <Fold key={b.id} title={b.name || 'New bill'} summary={`${itemSummary(b.amount, b.recurrence)}${b.autopay ? ' · autopay' : ''}`} open={fresh.includes(b.id)}>
             <div className="row item-fields">
               <RecurrenceFields name={b.name} amount={b.amount} recurrence={b.recurrence} firstLabel="First due" onChange={(p) => setBill(b.id, p)} />
             </div>
+            <label className="check">
+              <input type="checkbox" checked={!!b.autopay} onChange={(e) => setBill(b.id, { autopay: e.target.checked })} />
+              Autopay (counts as paid on its due date)
+            </label>
             <div className="item-foot">
               <span className="muted small">{nextLabel(b.recurrence)}</span>
               <button className="ghost" onClick={() => setDraft({ ...draft, bills: draft.bills.filter((x) => x.id !== b.id) })}>Remove</button>
