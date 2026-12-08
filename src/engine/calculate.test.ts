@@ -12,7 +12,7 @@ const log = (s: string) => parseLog(s, PAY_CODES).entries;
 
 describe('lunch count per block', () => {
   it.each([
-    [3.9, 0], [4, 1], [8, 1], [8.5, 1], [11.9, 1], [12, 2], [16, 2], [16.5, 2], [19.9, 2], [20, 3],
+    [3.9, 0], [4, 0], [4.1, 1], [8, 1], [8.5, 1], [11.9, 1], [12, 2], [16, 2], [16.5, 2], [19.9, 2], [20, 3],
   ])('%s hrs → %s lunches', (h, n) => expect(lunchCount(h, 4, 8)).toBe(n));
 });
 
@@ -160,6 +160,14 @@ describe('matches payroll — period of 11/16/26 (payslip 12/04/26)', () => {
     expect(r.paidHours).toBe(13.9);
   });
 
+  it('Sat 12/05: TRO of exactly 4 hrs loses no lunch; the LWOP-shortened shift and the LWOP each lose one', () => {
+    const r = calculateDay(
+      { date: '2026-12-05', dayType: 'workday', schedule: { start: '14:00', end: '22:30' }, punches: [{ in: '09:50', out: '16:01' }], entries: log('TRO 10:00-14:00 / LWOP 16-22B') },
+      pay,
+    );
+    expect(hours(r)).toEqual({ LWOP: 6, REG: 1.5, TRO: 4 });
+  });
+
   it("LWOP doesn't add a lunch when the block already had one", () => {
     // Sat 11/21: 06:00–13:00 worked of 06:00–14:30, LWOP 13–14:30 → 6.5, as on the timesheet.
     const r = calculateDay({ date: '2026-11-21', dayType: 'workday', schedule: { start: '06:00', end: '14:30' }, punches: [{ in: '05:47', out: '13:00' }], entries: log('LWOP 13-14B') }, pay);
@@ -200,14 +208,14 @@ describe('shift trades and time outside the schedule', () => {
       { date: '2026-12-08', dayType: 'workday', schedule: sched, punches: [{ in: '10:00', out: '22:30' }], entries: log('PSTO 18-22B / PSTW 18-22B / LWOP 10-14') },
       ctx,
     );
-    // 10–14 LWOP; 14–18 REG; 18–22:30 PSTW (PSTO yields). 4 hrs REG + 4.5 hrs PSTW, each block loses a lunch.
+    // 10–14 LWOP; 14–18 REG; 18–22:30 PSTW (PSTO yields). 4.5 hrs PSTW loses a lunch; exactly 4 hrs REG doesn't.
     expect(hours(r).PSTW).toBe(4);
-    expect(hours(r).REG).toBe(3.5);
+    expect(hours(r).REG).toBe(4);
   });
 
   it('PSTW is paid on top of your own scheduled hours', () => {
     const r = calculateDay({ date: '2026-12-08', dayType: 'workday', schedule: sched, punches: [{ in: '10:00', out: '22:30' }], entries: log('PSTW 10-14') }, ctx);
-    expect(hours(r)).toEqual({ PSTW: 3.5, REG: 8 }); // each 4+ hr block loses a lunch
+    expect(hours(r)).toEqual({ PSTW: 4, REG: 8 }); // exactly 4 hrs of PSTW: no lunch
   });
 
   it("doesn't pay punches before or after the schedule without a log entry", () => {

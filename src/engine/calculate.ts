@@ -37,9 +37,12 @@ interface Block {
   converted: number; // paid minutes moved to the DT code
 }
 
-/** Lunches for one block of work: under 4h → 0, 4–11.99h → 1, 12–19.99h → 2, 20h+ → 3. */
+/**
+ * Lunches for one block of work: 4h or less → 0, over 4–11.99h → 1, 12–19.99h → 2, 20h+ → 3.
+ * Exactly 4 hrs keeps its lunch: payroll paid TRO 10:00–14:00 as a full 4.0 on 12/05/26.
+ */
 export function lunchCount(hours: number, minHours: number, everyHours: number): number {
-  if (hours < minHours) return 0;
+  if (hours <= minHours + 1e-9) return 0;
   return 1 + Math.floor((hours - minHours) / everyHours + 1e-9);
 }
 
@@ -54,9 +57,9 @@ const round2 = (n: number) => Math.round(n * 100) / 100;
  *     A shift trade (STW, TTW, PSTW) keeps the minutes it covers. Each other minute
  *     goes to the highest-paying code covering it, or REG if it's scheduled.
  *     Punched time with no code and no schedule is not paid.
- *  3. Minutes are grouped into blocks by code. Each block of 4+ hrs loses its own
+ *  3. Minutes are grouped into blocks by code. Each block over 4 hrs loses its own
  *     lunch(es), at that block's rate. NLR/NLO/NLD each cancel one lunch. A block
- *     that only reaches 4 hrs because LWOP cut it short has its lunch taken from the
+ *     that only passes 4 hrs counting the LWOP that cut it short has its lunch taken from the
  *     day's longest other block instead.
  *  4. Double time: with 4+ hrs OT, paid hours are counted REG first, then OT blocks
  *     in time order. OT hours past 12 paid hours move to the code's DT version
@@ -209,7 +212,7 @@ export function calculateDay(day: DayInput, ctx: CalcContext): DayResult {
     b.lunches = lunchCount((b.minuteIdx.length + cutShort) / 60, minHours, everyHours);
     b.ownLunches = lunchCount(b.minuteIdx.length / 60, minHours, everyHours);
   }
-  // A block that only qualifies for a lunch because LWOP cut it short (worked under 4 hrs) doesn't lose it from its own
+  // A block that only qualifies for a lunch because LWOP cut it short (worked 4 hrs or less) doesn't lose it from its own
   // few hours: payroll takes it from the day's longest other block (11/30: STW 2.5 kept whole, both lunches from MOT).
   for (const b of blocks) {
     const extra = b.lunches - b.ownLunches;

@@ -76,7 +76,7 @@ Worked out in the app, with no outside API or key, from the W-4, DE 4 and deduct
 4. **Paid non-worked** codes (PTO, jury, holiday) pay their own time.
    - **Hours instead of times:** a log entry can give hours instead of a range (`ONW 5`, `TVL-PAID 5`, `TRO 2`). It's paid as written at the code's rate, with no punches needed and no lunch taken out. Hours-only OT still counts toward the 4-hr trigger and 12-hr double time, after timed hours.
    - **A paid non-worked code alone** (`HOL`, `PTO`) is 8 hrs at the regular rate. A future day logged that way is projected as a day off.
-5. **Lunches** come out of each block of 4+ hrs, at that block's rate (`1 + floor((block hrs − 4) / 8)`). NLR/NLO/NLD each cancel one. LWOP inside a block's span still counts toward its lunch; if the block worked under 4 hrs, that lunch comes out of the day's longest other block instead.
+5. **Lunches** come out of each block over 4 hrs (exactly 4.0 keeps its lunch), at that block's rate (`1 + floor((block hrs − 4) / 8)`). NLR/NLO/NLD each cancel one. LWOP inside a block's span still counts toward its lunch; if the block worked 4 hrs or less, that lunch comes out of the day's longest other block instead.
 6. **Double time** (non-contract full-time; shift trades never count):
    - With 4+ hrs OT, paid hours count REG and trades first, then OT blocks in time order. OT past 12 paid hrs moves to its DT code (TRO → TRD, VOT → DT).
    - On a scheduled day off, OT hours past 8 move to DT.
