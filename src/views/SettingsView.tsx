@@ -3,6 +3,7 @@ import { rateOn, sortRates, type RateChange } from '../engine/rates';
 import { trackWrite } from '../data/store';
 import { useUserData } from '../data/userData';
 import { fmtDate, money } from '../ui/format';
+import Fold from '../ui/Fold';
 
 /** Base rate history: a raise takes effect on its date, so past pay periods keep the rate they were paid at. */
 export default function SettingsView() {
@@ -34,8 +35,7 @@ export default function SettingsView() {
   const setRate = (from: string, rate: number) => setDraft(draft.map((r) => (r.from === from ? { ...r, rate } : r)));
 
   return (
-    <section className="card">
-      <h2>Base rate</h2>
+    <Fold card title="Base rate" summary={`${money(rateOn(sortRates(rates), env.today))}/hr${dirty ? ' · unsaved changes' : ''}`}>
       <p className="muted">A raise applies from its date on. Earlier days keep the rate they were paid at.</p>
       <table>
         <thead><tr><th>From</th><th>Rate / hr</th><th></th></tr></thead>
@@ -64,6 +64,6 @@ export default function SettingsView() {
       </div>
       {message && !dirty && <p className="muted status">{message}</p>}
       <p className="muted">Current rate: {money(rateOn(sorted, env.today))}/hr</p>
-    </section>
+    </Fold>
   );
 }

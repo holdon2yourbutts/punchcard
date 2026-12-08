@@ -1,16 +1,23 @@
 import { parseDate } from '../engine/dates';
+import { useState } from 'react';
 import { getPayPeriod, nextPaycheckPeriod, shiftPayPeriod } from '../engine/payPeriod';
+import type { CodeTotal } from '../engine/types';
+import CodeDaysDialog from '../ui/CodeDaysDialog';
+import PeriodPicker from '../ui/PeriodPicker';
+import Fold from '../ui/Fold';
 import { paycheckTaxes, takeHomeSettings } from '../engine/taxes';
+import { paycheckArrival } from '../engine/budget';
 import TaxBreakdown from '../ui/TaxBreakdown';
 import { usePaychecks } from '../data/usePaychecks';
 import { useUserData } from '../data/userData';
-import { dayLabel, fmtDate, fmtPeriod, money } from '../ui/format';
+import { dayLabel, fmtDate, money } from '../ui/format';
 import { PayBreakdown, VsScheduled } from '../ui/PaySummary';
-import { href } from '../ui/route';
+import { href, navigate } from '../ui/route';
 import TotalsTable from '../ui/TotalsTable';
 
-function NextPaycheck() {
-  const { env, tax } = useUserData();
+/** The next paycheck's date and amount; links to its period. Also shown on Home. */
+export function NextPaycheck() {
+  const { env, tax, budget } = useUserData();
   const period = nextPaycheckPeriod(env.today);
   const { paychecks } = usePaychecks(period.start, 1);
   const check = paychecks?.[0];
@@ -18,7 +25,10 @@ function NextPaycheck() {
   const net = check && t ? paycheckTaxes(check.summary.gross, t, { year: parseDate(check.payDate)[0] }).net : null;
   return (
     <a className="card next" href={href({ view: 'pay', period: period.start })}>
-      <span className="muted">Next paycheck · {check ? fmtDate(check.payDate) : '…'}</span>
+      <span className="muted">
+        Next paycheck · {check ? fmtDate(paycheckArrival(check.period, budget.paycheckDayEarly)) : '…'}
+        {check && paycheckArrival(check.period, budget.paycheckDayEarly) !== check.payDate && ` (payday ${fmtDate(check.payDate)})`}
+      </span>
       <span className="next-amount">{check ? money(check.summary.gross) : '…'}</span>
       {net !== null && <span className="small">≈ <strong>{money(net)}</strong> take-home</span>}
       {check && (
@@ -37,6 +47,8 @@ export default function PayView({ period: periodParam }: { period?: string }) {
   const period = getPayPeriod(periodParam ?? env.today);
   const { paychecks, error } = usePaychecks(period.start, 1);
   const check = paychecks?.[0];
+  const [picked, setPicked] = useState<CodeTotal | null>(null);
+  const taxes = check && tax ? paycheckTaxes(check.summary.gross, tax, { year: parseDate(check.payDate)[0] }) : null;
 
   const relative =
     period.start === current.start ? 'Current period'
@@ -46,13 +58,11 @@ export default function PayView({ period: periodParam }: { period?: string }) {
 
   return (
     <>
-      <NextPaycheck />
-
       <section className="card">
         <div className="pager">
           <a className="btn ghost" href={href({ view: 'pay', period: shiftPayPeriod(period, -1).start })} aria-label="Previous period">‹ Prev</a>
           <div className="pager-title">
-            <strong>{fmtPeriod(period)}</strong>
+            <PeriodPicker period={period} current={current} onPick={(p) => navigate({ view: 'pay', period: p.start })} />
             <span className="muted small">{relative || <a href={href({ view: 'pay' })}>Go to current</a>}</span>
           </div>
           <a className="btn ghost" href={href({ view: 'pay', period: shiftPayPeriod(period, 1).start })} aria-label="Next period">Next ›</a>
@@ -72,14 +82,13 @@ export default function PayView({ period: periodParam }: { period?: string }) {
             <PayBreakdown s={check.summary} />
 
             {tax?.showTakeHome !== false && (
-              <>
-                <h3>Take-home</h3>
-                {tax ? (
-                  <TaxBreakdown r={paycheckTaxes(check.summary.gross, tax, { year: parseDate(check.payDate)[0] })} />
+              <Fold title="Take-home" remember="pay.takeHome" summary={taxes ? `${money(taxes.net)} after ${money(taxes.totalTaxes)} taxes and ${money(taxes.totalDeductions)} deductions` : 'Not set up yet'}>
+                {taxes ? (
+                  <TaxBreakdown r={taxes} />
                 ) : (
                   <p className="muted small"><a href={href({ view: 'settings' })}>Set up taxes and deductions</a> to see take-home pay.</p>
                 )}
-              </>
+              </Fold>
             )}
 
             {!schedules.length && <p className="warn"><a href={href({ view: 'schedules' })}>Add a schedule</a> to see day types, scheduled pay and projections.</p>}
@@ -90,7 +99,11 @@ export default function PayView({ period: periodParam }: { period?: string }) {
               </p>
             )}
 
-            <h3>Days</h3>
+            <Fold
+              title="Days"
+              remember="pay.days"
+              summary={`${check.days.filter((d) => d.result.paidHours > 0).length} paid days · ${check.summary.paidHours.toFixed(1)} hrs${check.summary.unloggedDates.length ? ` · ${check.summary.unloggedDates.length} not logged` : ''}`}
+            >
             <ul className="daylist">
               {check.days.map((d) => (
                 <li key={d.date} className={[d.date === env.today && 'today', d.input.dayType !== 'workday' && 'off'].filter(Boolean).join(' ')}>
@@ -117,9 +130,19 @@ export default function PayView({ period: periodParam }: { period?: string }) {
                 </li>
               ))}
             </ul>
+            </Fold>
 
-            <h3>Totals by pay code</h3>
-            <TotalsTable totals={check.summary.totals} premiums={check.summary.premiums} />
+            <Fold
+              title="Totals by pay code"
+              remember="pay.totals"
+              summary={
+                check.summary.totals.filter((t) => t.kind !== 'unpaid').map((t) => `${t.code} ${t.hours.toFixed(1)}`).join(' · ') || 'No hours yet'
+              }
+            >
+              <TotalsTable totals={check.summary.totals} premiums={check.summary.premiums} onPick={setPicked} />
+            </Fold>
+            {/* Outside the fold: a closed <details> hides everything in it, even a modal. */}
+            <CodeDaysDialog line={picked} days={check.days} onClose={() => setPicked(null)} />
           </>
         )}
       </section>

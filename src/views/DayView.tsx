@@ -92,14 +92,24 @@ export default function DayView({ date: dateParam }: { date?: string }) {
     <section className="card">
       <div className="pager">
         <button className="ghost" onClick={() => goTo(prevDate)} aria-label="Previous day">‹</button>
-        <label className="pager-title">
-          <input type="date" value={date} onChange={(e) => goTo(e.target.value)} aria-label="Date" />
-        </label>
+        <div className="pager-title">
+          {/* Looks like the Pay view's period button; the real date input sits invisibly on top so a tap opens the
+              phone's own date picker (showPicker covers desktop browsers, where clicking the text alone wouldn't). */}
+          <span className="date-picker">
+            <span className="picker-button" aria-hidden>{fmtDate(date, true)}</span>
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => e.target.value && goTo(e.target.value)}
+              onClick={(e) => { try { e.currentTarget.showPicker?.(); } catch { /* already open, or not allowed */ } }}
+              aria-label={`Date: ${fmtDate(date, true)}`}
+            />
+          </span>
+        </div>
         <button className="ghost" onClick={() => goTo(addDays(date, 1))} aria-label="Next day">›</button>
       </div>
       <p className="muted center-text">
-        {fmtDate(date, true)}
-        {date !== env.today && <> · <button className="link" onClick={() => goTo(env.today)}>Today</button></>}
+        {date === env.today ? 'Today' : <button className="link" onClick={() => goTo(env.today)}>Go to today</button>}
         {' · '}<a href={href({ view: 'pay', period: getPayPeriod(date).start })}>Pay period</a>
       </p>
       {status !== 'idle' && <p className={status === 'error' ? 'warn' : 'muted status'}>{STATUS_TEXT[status]}</p>}

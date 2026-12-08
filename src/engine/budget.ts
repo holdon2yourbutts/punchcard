@@ -1,0 +1,283 @@
+// Bills and other income (VA disability, a side job…): what repeats when, and how it lines up with paydays.
+import { addDays, dayDiff, daysInMonth, parseDate, ymd } from './dates';
+import { isBusinessDay, scheduledPayDate, type PayPeriod } from './payPeriod';
+
+export type Frequency = 'once' | 'weekly' | 'biweekly' | 'monthly' | 'yearly';
+
+export const FREQUENCIES: { value: Frequency; label: string }[] = [
+  { value: 'monthly', label: 'Monthly' },
+  { value: 'biweekly', label: 'Every 2 weeks' },
+  { value: 'weekly', label: 'Weekly' },
+  { value: 'yearly', label: 'Yearly' },
+  { value: 'once', label: 'One time' },
+];
+
+export interface Recurrence {
+  frequency: Frequency;
+  /** First date. Monthly repeats on this day of the month (the last day in shorter months). */
+  start: string;
+  /** Last date it can fall on, inclusive; null = no end. */
+  end: string | null;
+  /** Monthly only: always the 1st, or always the last day, instead of the first date's day. */
+  monthDay?: 'first' | 'last';
+}
+
+export interface Bill {
+  id: string;
+  name: string;
+  amount: number;
+  recurrence: Recurrence;
+  /** Due dates (as scheduled) marked paid. */
+  paid: string[];
+  /** When it was added: earlier due dates never show as overdue. */
+  added?: string;
+}
+
+export interface Income {
+  id: string;
+  name: string;
+  /** What actually arrives (after any withholding). */
+  amount: number;
+  recurrence: Recurrence;
+  /** Paid the business day before when the date is a weekend or bank holiday (how VA and Social Security pay). */
+  earlyOnHolidays: boolean;
+  /** The bank posts the deposit a business day early (earlier still across a weekend or holiday). */
+  dayEarly?: boolean;
+}
+
+export interface Budget {
+  bills: Bill[];
+  incomes: Income[];
+  /** The bank posts paychecks a business day before payday. */
+  paycheckDayEarly?: boolean;
+}
+
+export const EMPTY_BUDGET: Budget = { bills: [], incomes: [] };
+
+/** How an arrival date moves: to the business day before a weekend/holiday, and/or a day early at the bank. */
+export interface DateShift {
+  earlyOnHolidays?: boolean;
+  dayEarly?: boolean;
+}
+
+/** One time something falls due or arrives. `due` is the scheduled date; `date` can be earlier for income paid early. */
+export interface Occurrence {
+  due: string;
+  date: string;
+}
+
+const STEP: Partial<Record<Frequency, number>> = { weekly: 7, biweekly: 14 };
+
+/** The scheduled dates from `from` to `to`, inclusive (before any holiday shift). */
+function scheduledDates(r: Recurrence, from: string, to: string): string[] {
+  const last = r.end && r.end < to ? r.end : to;
+  const first = r.start > from ? r.start : from;
+  if (first > last) return [];
+  const out: string[] = [];
+  const step = STEP[r.frequency];
+  if (r.frequency === 'once') {
+    out.push(r.start);
+  } else if (step) {
+    const skip = Math.max(0, Math.ceil(dayDiff(r.start, first) / step));
+    for (let d = addDays(r.start, skip * step); d <= last; d = addDays(d, step)) out.push(d);
+  } else {
+    const [, sm, sd] = parseDate(r.start);
+    let [y, m] = parseDate(first);
+    if (r.frequency === 'yearly') m = sm;
+    for (;;) {
+      const dim = daysInMonth(y, m);
+      const day = r.frequency === 'monthly' && r.monthDay === 'first' ? 1 : r.frequency === 'monthly' && r.monthDay === 'last' ? dim : Math.min(sd, dim);
+      const d = ymd(y, m, day);
+      if (d > last) break;
+      if (d >= first && d >= r.start) out.push(d);
+      if (r.frequency === 'yearly') y++;
+      else [y, m] = m === 12 ? [y + 1, 1] : [y, m + 1];
+    }
+  }
+  return out.filter((d) => d >= first && d <= last);
+}
+
+const businessDayOnOrBefore = (date: string) => {
+  let d = date;
+  while (!isBusinessDay(d)) d = addDays(d, -1);
+  return d;
+};
+
+/** The business day before `date`: when a bank posts a deposit "a day early" (Monday's comes Friday). */
+export const businessDayBefore = (date: string) => businessDayOnOrBefore(addDays(date, -1));
+
+/**
+ * When money actually arrives. With earlyOnHolidays, a date on a weekend or holiday comes the business day before.
+ * With dayEarly, the bank posts it a business day early (the 5th on the 4th, or the 3rd or 2nd if the 4th is a
+ * weekend or holiday), but not on top of a holiday move: a payment already early because of a holiday (Jan 1 → Dec 31)
+ * arrives then.
+ */
+export function arrivalDate(due: string, shift: DateShift = {}): string {
+  if (shift.earlyOnHolidays && !isBusinessDay(due)) return businessDayOnOrBefore(due);
+  return shift.dayEarly ? businessDayBefore(due) : due;
+}
+
+/** When a paycheck reaches the bank: payroll's pay date, or a business day early if the bank does that. */
+export const paycheckArrival = (period: PayPeriod, dayEarly = false): string =>
+  arrivalDate(scheduledPayDate(period), { earlyOnHolidays: true, dayEarly });
+
+const asShift = (s: boolean | DateShift): DateShift => (typeof s === 'boolean' ? { earlyOnHolidays: s } : s);
+
+/** Occurrences whose actual date falls from `from` to `to`, inclusive, in date order. */
+export function occurrences(r: Recurrence, from: string, to: string, shift: boolean | DateShift = {}): Occurrence[] {
+  const s = asShift(shift);
+  // An early payment can land a few days before its scheduled date, so look a little past `to`.
+  const dues = scheduledDates(r, from, s.earlyOnHolidays || s.dayEarly ? addDays(to, 10) : to);
+  return dues.map((due) => ({ due, date: arrivalDate(due, s) })).filter((o) => o.date >= from && o.date <= to);
+}
+
+/** The next occurrence on or after `from`, if any (looks ahead up to two years). */
+export function nextOccurrence(r: Recurrence, from: string, shift: boolean | DateShift = {}): Occurrence | null {
+  return occurrences(r, from, addDays(from, 731), shift)[0] ?? null;
+}
+
+/** About how much per month, for totals. */
+export function monthlyAmount(amount: number, f: Frequency): number {
+  switch (f) {
+    case 'weekly': return (amount * 52) / 12;
+    case 'biweekly': return (amount * 26) / 12;
+    case 'yearly': return amount / 12;
+    case 'once': return 0;
+    default: return amount;
+  }
+}
+
+export interface BillDue {
+  bill: Bill;
+  due: string;
+  paid: boolean;
+}
+
+export interface IncomeDue {
+  income: Income;
+  date: string;
+  due: string;
+}
+
+export const billsDue = (bills: Bill[], from: string, to: string): BillDue[] =>
+  bills
+    .flatMap((bill) => occurrences(bill.recurrence, from, to).map((o) => ({ bill, due: o.due, paid: bill.paid.includes(o.due) })))
+    .sort((a, b) => a.due.localeCompare(b.due) || a.bill.name.localeCompare(b.bill.name));
+
+export const incomeDue = (incomes: Income[], from: string, to: string): IncomeDue[] =>
+  incomes
+    .flatMap((income) => occurrences(income.recurrence, from, to, income).map((o) => ({ income, ...o })))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.income.name.localeCompare(b.income.name));
+
+/** Mark or unmark one due date of a bill as paid. */
+export function setPaid(budget: Budget, billId: string, due: string, paid: boolean): Budget {
+  return {
+    ...budget,
+    bills: budget.bills.map((b) => (b.id !== billId ? b : { ...b, paid: paid ? [...new Set([...b.paid, due])].sort() : b.paid.filter((d) => d !== due) })),
+  };
+}
+
+// ---- Cash flow by month ----
+
+/** How far back unpaid bills still show as overdue. */
+export const OVERDUE_DAYS = 31;
+
+export interface FlowRow {
+  key: string;
+  date: string;
+  label: string;
+  amount: number;
+  kind: 'paycheck' | 'income' | 'bill';
+  bill?: BillDue;
+}
+
+export interface FlowGroup {
+  /** First day of the month, YYYY-MM-01. */
+  month: string;
+  title: string;
+  rows: FlowRow[];
+}
+
+export interface CheckAmount {
+  payDate: string;
+  amount: number;
+  label: string;
+}
+
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+/** The month `offset` months after today's (0 = this month), as [year, month]. */
+export function monthAfter(today: string, offset: number): [number, number] {
+  const [ty, tm] = parseDate(today);
+  return [ty + Math.floor((tm - 1 + offset) / 12), ((tm - 1 + offset) % 12) + 1];
+}
+
+/** "Rest of December" for this month, "January 2027" for a later one (the year only when it differs). */
+export function monthTitle(today: string, offset: number): string {
+  const [y, m] = monthAfter(today, offset);
+  const name = MONTH_NAMES[m - 1] + (y !== parseDate(today)[0] ? ` ${y}` : '');
+  return offset === 0 ? `Rest of ${name}` : name;
+}
+
+/**
+ * One calendar month of paychecks, other income and bills, `offset` months after today's: the rest of this month
+ * (with unpaid bills from the last month as overdue), or a later month whole. A bill counts against the income of the
+ * month it's due in, so January's rent comes out of January's money even when it's due before January's first paycheck.
+ */
+export function cashFlowMonth(today: string, checks: CheckAmount[], budget: Budget, offset = 0): FlowGroup {
+  const [y, m] = monthAfter(today, offset);
+  const from = offset === 0 ? today : ymd(y, m, 1);
+  const to = ymd(y, m, daysInMonth(y, m));
+  const billsFrom = offset === 0 ? addDays(today, -OVERDUE_DAYS) : from;
+  const rows: FlowRow[] = [
+    ...checks.filter((c) => c.payDate >= from && c.payDate <= to).map((c): FlowRow => ({ key: `pay${c.payDate}`, date: c.payDate, label: c.label, amount: c.amount, kind: 'paycheck' })),
+    ...incomeDue(budget.incomes, from, to).map((x): FlowRow => ({ key: `i${x.income.id}${x.due}`, date: x.date, label: x.income.name, amount: x.income.amount, kind: 'income' })),
+    ...billsDue(budget.bills, billsFrom, to)
+      .filter((b) => b.due >= from || (!b.paid && (!b.bill.added || b.due >= b.bill.added))) // before `from`: only overdue ones
+      .map((b): FlowRow => ({ key: `b${b.bill.id}${b.due}`, date: b.due, label: b.bill.name, amount: b.bill.amount, kind: 'bill', bill: b })),
+  ].sort((a, b) => a.date.localeCompare(b.date) || Number(a.kind === 'bill') - Number(b.kind === 'bill'));
+  return { month: ymd(y, m, 1), title: monthTitle(today, offset), rows };
+}
+
+/** Several months of cashFlowMonth, starting with this one; months with nothing in them are left out. */
+export function cashFlow(today: string, checks: CheckAmount[], budget: Budget, months = 3): FlowGroup[] {
+  return Array.from({ length: months }, (_, k) => cashFlowMonth(today, checks, budget, k)).filter((g) => g.rows.length);
+}
+
+// ---- This month's income ----
+
+export interface MonthIncome {
+  /** Paychecks and other income arriving this month. */
+  total: number;
+  /** Arrived before today. */
+  received: number;
+  /** Today or later. */
+  upcoming: number;
+  paychecks: number;
+  paycheckCount: number;
+  other: number;
+  /** Bills due this month, paid or not. */
+  bills: number;
+}
+
+/** Everything paid to you in the calendar month of `today` (paychecks by pay date), against the month's bills. */
+export function monthIncome(today: string, checks: CheckAmount[], budget: Budget): MonthIncome {
+  const [y, m] = parseDate(today);
+  const first = ymd(y, m, 1);
+  const last = ymd(y, m, daysInMonth(y, m));
+  const items = [
+    ...checks.filter((c) => c.payDate >= first && c.payDate <= last).map((c) => ({ date: c.payDate, amount: c.amount, paycheck: true })),
+    ...incomeDue(budget.incomes, first, last).map((x) => ({ date: x.date, amount: x.income.amount, paycheck: false })),
+  ];
+  const sum = (xs: { amount: number }[]) => Math.round(xs.reduce((s, x) => s + x.amount, 0) * 100) / 100;
+  const paychecks = items.filter((i) => i.paycheck);
+  return {
+    total: sum(items),
+    received: sum(items.filter((i) => i.date < today)),
+    upcoming: sum(items.filter((i) => i.date >= today)),
+    paychecks: sum(paychecks),
+    paycheckCount: paychecks.length,
+    other: sum(items.filter((i) => !i.paycheck)),
+    bills: sum(billsDue(budget.bills, first, last).map((b) => ({ amount: b.bill.amount }))),
+  };
+}

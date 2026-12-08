@@ -4,9 +4,14 @@ import { caAllowanceCredit, DEFAULT_TAX_SETTINGS, dependentCredits, paycheckTaxe
 import { trackWrite } from '../data/store';
 import { useUserData } from '../data/userData';
 import TaxBreakdown from '../ui/TaxBreakdown';
+import Fold from '../ui/Fold';
+import { money } from '../ui/format';
 
 const newId = () => (crypto.randomUUID?.() ?? String(Date.now())).slice(0, 8);
 const n = (v: string) => (v === '' ? 0 : Number(v));
+const FEDERAL_STATUS = { single: 'Single', mfj: 'Married filing jointly', hoh: 'Head of household' } as const;
+const CA_STATUS = { single: 'Single', married: 'Married (one income)', hoh: 'Head of household' } as const;
+const plural = (k: number, word: string) => `${k} ${word}${k === 1 ? '' : 's'}`;
 
 /** W-4, DE 4 and per-paycheck deductions, used to work out take-home pay. */
 export default function TaxSettingsView() {
@@ -43,11 +48,19 @@ export default function TaxSettingsView() {
     void save({ ...(tax ?? DEFAULT_TAX_SETTINGS), showTakeHome });
   };
 
+  const fed = draft.federal;
+  const fedSummary = [FEDERAL_STATUS[fed.filingStatus], fed.multipleJobs && 'Step 2', fed.credits > 0 && `${money(fed.credits)} credits`, fed.extra > 0 && `+${money(fed.extra)}/check`]
+    .filter(Boolean)
+    .join(' · ');
+  const ca = draft.california;
+  const caSummary = [CA_STATUS[ca.filingStatus], plural(ca.allowances, 'allowance'), ca.extra > 0 && `+${money(ca.extra)}/check`].filter(Boolean).join(' · ');
+  const dedTotal = draft.deductions.reduce((s, d) => s + d.amount, 0);
+  const dedSummary = draft.deductions.length ? `${plural(draft.deductions.length, 'deduction')} · ${money(dedTotal)}/check` : 'None entered';
+
   const test = Number(testGross) > 0 ? paycheckTaxes(Number(testGross), draft, { year }) : null;
 
   return (
-    <section className="card">
-      <h2>Taxes &amp; deductions</h2>
+    <Fold card title="Taxes & deductions" summary={on ? `Take-home shown · ${dedSummary}${dirty ? ' · unsaved changes' : ''}` : 'Take-home off: gross pay only'}>
       <label className="check">
         <input type="checkbox" checked={on} onChange={(e) => toggle(e.target.checked)} />
         Show take-home pay (estimate taxes and deductions)
@@ -58,7 +71,7 @@ export default function TaxSettingsView() {
       <>
       <p className="muted">Used to show take-home pay. Copy these from your W-4, DE 4 and a recent payslip.</p>
 
-      <h3>Federal (W-4)</h3>
+      <Fold title="Federal (W-4)" summary={fedSummary}>
       <div className="row">
         <label>
           Filing status (Step 1c)
@@ -73,7 +86,7 @@ export default function TaxSettingsView() {
         <input type="checkbox" checked={draft.federal.multipleJobs} onChange={(e) => setFed({ multipleJobs: e.target.checked })} />
         Step 2 box checked (multiple jobs or spouse works)
       </label>
-      <h3>Step 3: dependents (children and other dependents)</h3>
+      <h4>Step 3: dependents (children and other dependents)</h4>
       <p className="muted small">
         ${dependentCredits(1, 0, year).toLocaleString()} per child under 17, ${dependentCredits(0, 1, year).toLocaleString()} per other dependent. Enter the amount on the
         W-4 your employer has: that's what payroll uses. To claim kids for real, give payroll a new W-4.
@@ -93,8 +106,9 @@ export default function TaxSettingsView() {
         <label>4(b) deductions ($/yr)<input type="number" inputMode="decimal" min="0" value={draft.federal.deductions || ''} placeholder="0" onChange={(e) => setFed({ deductions: n(e.target.value) })} /></label>
         <label>4(c) extra per check<input type="number" inputMode="decimal" min="0" value={draft.federal.extra || ''} placeholder="0" onChange={(e) => setFed({ extra: n(e.target.value) })} /></label>
       </div>
+      </Fold>
 
-      <h3>California (DE 4)</h3>
+      <Fold title="California (DE 4)" summary={caSummary}>
       <div className="row">
         <label>
           Filing status
@@ -115,10 +129,10 @@ export default function TaxSettingsView() {
       </div>
       <div className="row">
         <label>Extra per check (line 2)<input type="number" inputMode="decimal" min="0" value={draft.california.extra || ''} placeholder="0" onChange={(e) => setCa({ extra: n(e.target.value) })} /></label>
-        <label>Imputed income per check<input type="number" inputMode="decimal" min="0" step="0.01" value={draft.imputedIncome || ''} placeholder="0" onChange={(e) => setDraft({ ...draft, imputedIncome: n(e.target.value) })} /></label>
       </div>
+      </Fold>
 
-      <h3>Deductions per paycheck</h3>
+      <Fold title="Deductions per paycheck" summary={dedSummary}>
       <p className="muted small">Pre-tax: medical, dental, vision, FSA. Retirement: traditional 401(k). After-tax: life, disability, legal plans.</p>
       {draft.deductions.map((d) => (
         <div className="row deduction" key={d.id}>
@@ -136,22 +150,32 @@ export default function TaxSettingsView() {
         </div>
       ))}
       <button className="ghost" onClick={() => setDraft({ ...draft, deductions: [...draft.deductions, { id: newId(), name: '', amount: 0, type: 'pretax' }] })}>+ Add deduction</button>
+      <div className="row">
+        <label>
+          Imputed income per check
+          <input type="number" inputMode="decimal" min="0" step="0.01" value={draft.imputedIncome || ''} placeholder="0" onChange={(e) => setDraft({ ...draft, imputedIncome: n(e.target.value) })} />
+        </label>
+      </div>
+      <p className="muted small">Imputed income is taxable pay you don't receive, such as group-term life insurance. It's on your payslip.</p>
+      </Fold>
 
       {invalid && <p className="warn">Every deduction needs a name.</p>}
       <div className="row-buttons">
         <button onClick={() => save()} disabled={!dirty || invalid}>Save</button>
         {dirty && tax && <button className="ghost" onClick={() => setDraft(tax)}>Undo changes</button>}
       </div>
+      {dirty && <p className="muted small">Unsaved changes.</p>}
       {message && !dirty && <p className="muted status">{message}</p>}
 
-      <h3>Check against a payslip</h3>
+      <Fold title="Check against a payslip">
       <p className="muted small">Enter a payslip's gross pay to compare its taxes and net pay with these settings.</p>
       <div className="row">
         <label>Gross pay<input type="number" inputMode="decimal" min="0" step="0.01" value={testGross} placeholder="e.g. 3000.00" onChange={(e) => setTestGross(e.target.value)} /></label>
       </div>
       {test && <TaxBreakdown r={test} />}
+      </Fold>
       </>
       )}
-    </section>
+    </Fold>
   );
 }

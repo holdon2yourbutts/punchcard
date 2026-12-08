@@ -4,6 +4,7 @@ import type { RateChange } from '../engine/rates';
 import type { ResolvedSchedule, ScheduleSet } from '../engine/schedule';
 import type { LiveDays } from './useLiveDays';
 import type { TaxSettings } from '../engine/taxes';
+import type { Budget } from '../engine/budget';
 
 export interface UserData {
   uid: string;
@@ -20,6 +21,9 @@ export interface UserData {
   saveRates: (rates: RateChange[]) => Promise<void>;
   saveTax: (tax: TaxSettings) => Promise<void>;
   saveScheduleSet: (set: ScheduleSet) => Promise<void>;
+  /** Bills and other income. */
+  budget: Budget;
+  saveBudget: (budget: Budget) => Promise<void>;
 }
 
 export const UserDataContext = createContext<UserData | null>(null);

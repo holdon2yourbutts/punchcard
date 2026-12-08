@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react';
 import { firebaseConfigured } from './firebase';
 import { AuthProvider } from './auth/AuthProvider';
 import { useAuth } from './auth/useAuth';
@@ -5,11 +6,14 @@ import SignIn from './auth/SignIn';
 import { UserDataProvider } from './data/UserDataProvider';
 import { href, useRoute, type Route } from './ui/route';
 import PayView from './views/PayView';
+import HomeView from './views/HomeView';
+import BillsView from './views/BillsView';
 import DayView from './views/DayView';
 import SchedulesView from './views/SchedulesView';
 import YearView from './views/YearView';
 import SettingsView from './views/SettingsView';
 import TaxSettingsView from './views/TaxSettingsView';
+import PaycheckSettingsView from './views/PaycheckSettingsView';
 import './App.css';
 
 export default function App() {
@@ -29,9 +33,11 @@ export default function App() {
   );
 }
 
-const TABS: { view: Route['view']; label: string }[] = [
+const PAGES: { view: Route['view']; label: string }[] = [
+  { view: 'home', label: 'Home' },
   { view: 'pay', label: 'Pay' },
   { view: 'day', label: 'Day' },
+  { view: 'bills', label: 'Bills & Income' },
   { view: 'schedules', label: 'Schedules' },
   { view: 'year', label: 'Year' },
   { view: 'settings', label: 'Settings' },
@@ -42,9 +48,50 @@ function Screen({ route }: { route: Route }) {
     case 'day': return <DayView key={route.date ?? 'today'} date={route.date} />;
     case 'schedules': return <SchedulesView />;
     case 'year': return <YearView year={route.year} />;
-    case 'settings': return <><SettingsView /><TaxSettingsView /></>;
-    default: return <PayView period={route.period} />;
+    case 'settings': return <><SettingsView /><PaycheckSettingsView /><TaxSettingsView /></>;
+    case 'bills': return <BillsView />;
+    case 'pay': return <PayView period={route.period} />;
+    default: return <HomeView />;
   }
+}
+
+/** Hamburger menu with every page; closes on a pick, a tap outside, or Escape. */
+function Menu({ route }: { route: Route }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLElement>(null);
+  const current = PAGES.find((p) => p.view === route.view);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  return (
+    <nav className="nav" ref={ref} aria-label="Pages">
+      <button className="ghost menu-button" aria-label="Menu" aria-expanded={open} aria-controls="page-menu" onClick={() => setOpen(!open)}>
+        {open ? '✕' : '☰'}
+      </button>
+      <span className="page-title">{current?.label}</span>
+      {open && (
+        <ul className="menu" id="page-menu">
+          {PAGES.map((p) => (
+            <li key={p.view}>
+              <a href={href({ view: p.view } as Route)} className={route.view === p.view ? 'active' : ''} aria-current={route.view === p.view ? 'page' : undefined} onClick={() => setOpen(false)}>
+                {p.label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </nav>
+  );
 }
 
 function Shell() {
@@ -57,18 +104,13 @@ function Shell() {
   return (
     <main>
       <header className="topbar">
-        <h1>Punchcard</h1>
+        <Menu route={route} />
         <div className="who">
           {user.photoURL && <img src={user.photoURL} alt="" referrerPolicy="no-referrer" />}
           <span className="muted">{user.displayName ?? user.email}</span>
           <button className="ghost" onClick={signOut}>Sign out</button>
         </div>
       </header>
-      <nav className="tabs">
-        {TABS.map((t) => (
-          <a key={t.view} href={href({ view: t.view } as Route)} className={route.view === t.view ? 'active' : ''} aria-current={route.view === t.view ? 'page' : undefined}>{t.label}</a>
-        ))}
-      </nav>
       {/* key: a different user gets fresh state with none of the previous user's data */}
       <UserDataProvider key={user.uid} uid={user.uid}>
         <Screen route={route} />

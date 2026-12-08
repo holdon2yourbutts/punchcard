@@ -7,7 +7,8 @@ import { usePaychecks } from '../data/usePaychecks';
 import { useUserData } from '../data/userData';
 import { fmtDate, fmtPeriod, money } from '../ui/format';
 import { PayBreakdown, VsScheduled } from '../ui/PaySummary';
-import { href } from '../ui/route';
+import { href, navigate } from '../ui/route';
+import YearPicker from '../ui/YearPicker';
 import TotalsTable from '../ui/TotalsTable';
 import { MissingTablesWarning } from '../ui/TaxBreakdown';
 
@@ -34,7 +35,10 @@ export default function YearView({ year: yearParam }: { year?: number }) {
     <section className="card">
       <div className="pager">
         <a className="btn ghost" href={href({ view: 'year', year: year - 1 })}>‹ {year - 1}</a>
-        <div className="pager-title"><strong>{year}</strong><span className="muted small">by pay date</span></div>
+        <div className="pager-title">
+          <YearPicker year={year} current={parseDate(env.today)[0]} onPick={(y) => navigate({ view: 'year', year: y })} />
+          <span className="muted small">by pay date</span>
+        </div>
         <a className="btn ghost" href={href({ view: 'year', year: year + 1 })}>{year + 1} ›</a>
       </div>
 

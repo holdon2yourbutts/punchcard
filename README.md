@@ -39,6 +39,7 @@ Everything a user owns lives under `users/{uid}`, and the rules allow only that 
 |---|---|
 | `users/{uid}` | profile: `rates` (base rate history, `[{from, rate}]`) |
 | `users/{uid}/config/schedules` | `firstStart` + `schedules` in date order (`name`, `endDate`, `cycleLength`, `pattern`) |
+| `users/{uid}/config/budget` | `bills` (`name`, `amount`, `recurrence`, `paid` due dates, `added`) and `incomes` (`name`, `amount`, `recurrence`, `earlyOnHolidays`) |
 | `users/{uid}/days/{YYYY-MM-DD}` | one day: `punches`, `entries`, optional `override` (`dayType`, `schedule`) |
 
 - The day editor saves 0.8 s after the last edit, and immediately when you change dates or leave the page. Opening a date without editing doesn't create a document.
@@ -46,13 +47,15 @@ Everything a user owns lives under `users/{uid}`, and the rules allow only that 
 - Firestore keeps a copy on the device (`persistentLocalCache`), so the app opens and saves offline and syncs later. The save status says "Saved on this device" until the server confirms.
 
 ## Screens
-- **Pay** (home): next paycheck, then one pay period at a time (Prev / Next) with its pay date, each day's shift, hours and pay, totals by pay code, and a warning for past scheduled workdays with nothing logged.
+- **Home**: the next paycheck, this month's income (received and still to come, against the month's bills), then what's coming up by calendar month: the rest of this month (plus unpaid bills from the last month, as overdue) and the next two months, each with its paychecks, other income and bills and what's left. A bill counts against the month it's due in. Tick a bill to mark that due date paid. Paychecks show take-home when it's turned on, gross otherwise (`cashFlow` in `src/engine/budget.ts`).
+- **Bills & Income**: bills and other income (VA disability…), each one time, weekly, every 2 weeks, monthly or yearly, with an optional end date. Monthly dates past the end of a short month fall on its last day; monthly income can instead be set to the 1st or the last day of every month. Income can be paid the business day before a weekend or bank holiday, like VA payments, and/or deposited a business day early by the bank.
+- **Pay**: next paycheck, then one pay period at a time (Prev / Next) with its pay date, each day's shift, hours and pay, totals by pay code, and a warning for past scheduled workdays with nothing logged.
   - **Scheduled** pay is what working exactly the schedule would pay. **Actual** is days that are done. **Projected** is days from today on with no punches yet.
   - A projected day assumes the scheduled shift plus everything already in its log is worked (`src/engine/project.ts`). Paid non-worked codes like PTO are left out of the assumed punches so they aren't paid twice. Once the day has punches it counts as actual, and only punched time is paid.
 - **Day**: punches and log for one date. The day type and shift come from the schedule; tick "Adjusted schedule today" to change them for that date (an adjusted shift is paid as REG; time outside it needs its own code; the day shows an "adjusted" tag on the Pay screen). The 1st-day-off OT for the 2nd-day-off rule is worked out from the day before.
 - **Schedules**: repeating cycles (1–8 weeks, 4 by default). Only the first schedule has a start date; each later one starts the day after the previous one ends. Days off must come in pairs within a cycle (including across the wrap from the last cycle day to the first). The 1st/2nd day off count starts over at each schedule, so a change can make 3–4 days off in a row.
 - **Year**: totals by pay date (how payroll and the W-2 count them, so Dec 16–31 counts toward the next year): paid so far, projected for the year, every paycheck, and totals by pay code.
-- **Settings**: base rate history. A raise applies from its date on.
+- **Settings**: base rate history (a raise applies from its date on); whether the bank deposits paychecks a day early (moves paychecks on Home to the deposit date; Pay and Year keep payroll's pay date); taxes and deductions.
 
 ## Take-home pay (`src/engine/taxes.ts`)
 Turn off **Show take-home pay** in Settings to see gross pay only.

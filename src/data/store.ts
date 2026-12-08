@@ -2,6 +2,7 @@
 //
 //   users/{uid}                    profile: rates (base rate history), tax (W-4, DE 4, deductions)
 //   users/{uid}/config/schedules   ScheduleSet: firstStart + schedules in date order
+//   users/{uid}/config/budget      Budget: bills and other income
 //   users/{uid}/days/{YYYY-MM-DD}  DayRecord: punches, entries, optional override
 import { collection, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, type DocumentData } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -10,9 +11,11 @@ import { sortRates, type RateChange } from '../engine/rates';
 import { CYCLE_LENGTHS, DEFAULT_CYCLE_LENGTH, resizePattern, type Schedule, type ScheduleDay, type ScheduleSet } from '../engine/schedule';
 import type { DayOverride, DayRecord, DayType, LogEntry, Punch } from '../engine/types';
 import type { PaycheckDeduction, TaxSettings } from '../engine/taxes';
+import { FREQUENCIES, type Bill, type Budget, type Frequency, type Income, type Recurrence } from '../engine/budget';
 
 const userRef = (uid: string) => doc(db, 'users', uid);
 const schedulesRef = (uid: string) => doc(db, 'users', uid, 'config', 'schedules');
+const budgetRef = (uid: string) => doc(db, 'users', uid, 'config', 'budget');
 const daysCol = (uid: string) => collection(db, 'users', uid, 'days');
 const dayRef = (uid: string, date: string) => doc(db, 'users', uid, 'days', date);
 
@@ -148,6 +151,52 @@ export function watchSchedules(uid: string, onData: (set: ScheduleSet) => void, 
 
 export function saveSchedules(uid: string, set: ScheduleSet): Promise<void> {
   return setDoc(schedulesRef(uid), { ...set, updatedAt: serverTimestamp() });
+}
+
+// ---- Bills and other income ----
+
+const FREQS = FREQUENCIES.map((f) => f.value) as Frequency[];
+
+function recurrenceFromDoc(d: DocumentData | undefined): Recurrence | null {
+  if (!d || !isDate(d.start)) return null;
+  const monthDay = d.monthDay === 'first' || d.monthDay === 'last' ? d.monthDay : undefined;
+  return { frequency: oneOf(d.frequency, FREQS, 'monthly'), start: d.start, end: isDate(d.end) ? d.end : null, monthDay };
+}
+
+function budgetFromDoc(d: DocumentData | undefined): Budget {
+  const bills = arr<DocumentData>(d?.bills).flatMap((b, i): Bill[] => {
+    const recurrence = recurrenceFromDoc(b.recurrence);
+    if (!recurrence) return [];
+    return [{
+      id: typeof b.id === 'string' ? b.id : `b${i}`,
+      name: typeof b.name === 'string' ? b.name : '',
+      amount: num(b.amount),
+      recurrence,
+      paid: arr<unknown>(b.paid).filter(isDate),
+      added: isDate(b.added) ? b.added : undefined,
+    }];
+  });
+  const incomes = arr<DocumentData>(d?.incomes).flatMap((x, i): Income[] => {
+    const recurrence = recurrenceFromDoc(x.recurrence);
+    if (!recurrence) return [];
+    return [{
+      id: typeof x.id === 'string' ? x.id : `i${i}`,
+      name: typeof x.name === 'string' ? x.name : '',
+      amount: num(x.amount),
+      recurrence,
+      earlyOnHolidays: x.earlyOnHolidays === true,
+      dayEarly: x.dayEarly === true,
+    }];
+  });
+  return { bills, incomes, paycheckDayEarly: d?.paycheckDayEarly === true };
+}
+
+export function watchBudget(uid: string, onData: (b: Budget) => void, onError: (e: Error) => void) {
+  return onSnapshot(budgetRef(uid), (snap) => onData(budgetFromDoc(snap.data())), onError);
+}
+
+export function saveBudget(uid: string, budget: Budget): Promise<void> {
+  return setDoc(budgetRef(uid), { ...budget, updatedAt: serverTimestamp() });
 }
 
 // ---- Offline-aware writes ----

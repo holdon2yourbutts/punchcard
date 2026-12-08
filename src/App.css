@@ -12,6 +12,7 @@ a { color: var(--accent); }
 .up { color: var(--good); }
 .down { color: var(--warn); }
 .status { margin: 0; font-size: .8rem; }
+.status.saved { color: var(--good); font-weight: 600; margin-top: 6px; }
 .center { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 80vh; text-align: center; gap: 8px; }
 .center-text { text-align: center; }
 
@@ -45,15 +46,106 @@ label.check { flex-direction: row; align-items: center; gap: 10px; font-size: .9
 .who { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .who img { width: 28px; height: 28px; border-radius: 50%; }
 .who .muted { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 180px; }
-.tabs { display: flex; gap: 4px; margin-bottom: 16px; overflow-x: auto; border-bottom: 1px solid var(--line); }
-.tabs a { padding: 10px 12px; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
-.tabs a.active { color: var(--fg); border-bottom-color: var(--accent); font-weight: 600; }
+/* Collapsible sections */
+.fold > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; cursor: pointer; list-style: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold-head { display: flex; flex-direction: column; min-width: 0; }
+.fold-head h2, .fold-head h3 { margin: 0; }
+.fold-summary { margin: 2px 0 0; overflow-wrap: anywhere; }
+.fold-arrow { font-size: 1.5rem; line-height: 1; color: var(--muted); transition: transform .15s; flex: none; }
+.fold[open] > summary .fold-arrow { transform: rotate(90deg); }
+.fold[open] > summary .fold-summary { display: none; }
+.fold-body { padding-top: 8px; }
+details.fold:not(.card) { border-top: 1px solid var(--line); }
+/* Section titles inside a card: brighter than the grey summary under them, so they read as tappable. */
+details.fold:not(.card) > summary { padding: 12px 0; min-height: 60px; }
+details.fold:not(.card) > summary h3 { color: var(--fg); font-size: .95rem; }
+details.fold:not(.card) > summary:hover h3 { color: var(--accent); }
+details.fold:not(.card) > summary:hover .fold-arrow { color: var(--accent); }
+details.fold:not(.card)[open] > .fold-body { padding-bottom: 12px; }
+details.fold:not(.card):last-of-type { border-bottom: 1px solid var(--line); }
+h4 { margin: 14px 0 6px; font-size: .95rem; }
+
+/* Pay period picker: the period as a button, opening a popup with a year of periods */
+.picker-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; max-width: 320px; min-height: 44px; padding: 8px 16px;
+  border-radius: 999px; background: var(--bg); border: 1px solid var(--line); color: var(--fg); font-weight: 600;
+}
+.picker-button:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.picker-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.picker-text { display: block; background: none; border: none; padding: 4px 0; min-height: 40px; color: var(--accent); font-size: 1.05rem; font-weight: 600; text-align: left; }
+.picker-text:hover { text-decoration: underline; }
+.picker-text:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.date-picker { position: relative; display: block; width: 100%; max-width: 320px; }
+.date-picker .picker-button { pointer-events: none; }
+.date-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.date-picker:hover .picker-button { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.date-picker:focus-within .picker-button { outline: 2px solid var(--accent); outline-offset: 2px; }
+.period-grid { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 4px; }
+.period-row { display: grid; grid-template-columns: 44px 1fr 1fr; gap: 6px; align-items: center; }
+.period-month { color: var(--muted); font-size: .85rem; font-weight: 600; }
+.period-option { min-height: 36px; padding: 4px 6px; background: transparent; color: var(--fg); border: 1px solid var(--line); font-size: .9rem; font-variant-numeric: tabular-nums; }
+.period-option:hover { border-color: var(--accent); }
+.period-option.current { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.period-option.selected { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.modal-head h2 { margin: 0; color: var(--fg); }
+.modal-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
+.year-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 6px 0 4px; }
+.year-grid .period-option { min-height: 44px; }
+.year-arrow { min-width: 44px; min-height: 44px; font-size: 1.6rem; line-height: 1; padding: 0; }
+
+/* Pay code days */
+tr.pickable { cursor: pointer; }
+tr.pickable:hover td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.code-link { background: none; border: none; padding: 0; min-height: 0; color: var(--accent); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.code-link:hover, tr.pickable:hover .code-link { text-decoration: underline; }
+.code-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+tr.unpaid .code-link { color: var(--muted); }
+dialog.modal { width: min(480px, calc(100vw - 24px)); max-height: 85vh; padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--fg); }
+dialog.modal::backdrop { background: rgb(0 0 0 / .5); }
+.modal-body { padding: 14px 16px 18px; }
+.modal-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.modal-head h2 { margin: 0; }
+dialog.modal tfoot td { font-weight: 600; border-top: 1px solid var(--line); }
+
+/* Menu */
+.nav { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.menu-button { min-width: 44px; min-height: 44px; padding: 0; font-size: 1.4rem; line-height: 1; }
+.page-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 20; min-width: 200px; margin: 0; padding: 6px; list-style: none;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgb(0 0 0 / .18);
+}
+.menu a { display: flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 8px; color: var(--fg); text-decoration: none; }
+.menu a:hover, .menu a:focus-visible { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.menu a.active { color: var(--accent); font-weight: 600; }
 .pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .pager-title { display: flex; flex-direction: column; align-items: center; text-align: center; flex: 1; gap: 2px; min-width: 0; }
 .pager-title .muted { margin: 0; }
 .pager-title input { text-align: center; }
 .pager > button { min-width: 44px; min-height: 44px; font-size: 1.5rem; line-height: 1; }
 .btn { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; padding: 8px 6px; border-radius: 8px; white-space: nowrap; }
+
+/* Bills and income */
+.item { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.item-fields { margin-bottom: 4px; }
+.item-fields label:first-child { flex: 2 1 160px; }
+.item-fields label { flex: 1 1 120px; min-width: 0; }
+.item-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.cashflow { margin-bottom: 12px; }
+.flowlist { list-style: none; margin: 0; padding: 0; }
+.flowlist li { display: flex; align-items: center; gap: 10px; min-height: 48px; border-bottom: 1px solid var(--line); }
+.flow-check { flex: none; margin: 0; min-height: 44px; }
+.flow-icon { width: 20px; text-align: center; color: var(--good); }
+.flow-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.flow-main .muted { margin: 0; }
+.flow-label { overflow-wrap: anywhere; }
+.flow-amount { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.flowlist li.paycheck .flow-label, .flowlist li.paycheck .flow-amount { font-weight: 600; }
+.flowlist li.paycheck .flow-amount, .flowlist li.income .flow-amount { color: var(--good); }
+.flowlist li.paid .flow-label, .flowlist li.paid .flow-amount { text-decoration: line-through; color: var(--muted); }
+.flowlist li.overdue .muted { color: var(--warn); }
+.flow-total { text-align: right; margin: 6px 0 0; }
 
 /* Pay */
 .gross { font-size: 2.4rem; font-weight: 700; margin: 0; }
@@ -104,17 +196,10 @@ button.toggle.off { background: transparent; color: var(--muted); border-color: 
 
 /* Phones: bottom tab bar within thumb reach, tighter cards, stacked log entries. */
 @media (max-width: 640px) {
-  main { padding: 8px 12px calc(84px + env(safe-area-inset-bottom)); }
+  main { padding: 8px 12px calc(24px + env(safe-area-inset-bottom)); }
   h1 { font-size: 1.35rem; }
   .card { padding: 14px 12px; margin-bottom: 12px; }
   .who .muted { display: none; }
-  .tabs {
-    position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; margin: 0; gap: 0;
-    justify-content: space-around; background: var(--card); border-top: 1px solid var(--line); border-bottom: none;
-    padding: 0 4px env(safe-area-inset-bottom); overflow: hidden;
-  }
-  .tabs a { flex: 1; text-align: center; padding: 14px 2px; font-size: .8rem; border-bottom: none; border-top: 2px solid transparent; }
-  .tabs a.active { border-top-color: var(--accent); }
   .gross { font-size: 2rem; }
   .stats { gap: 6px; }
   .stats > div { padding: 8px; }

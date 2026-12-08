@@ -68,10 +68,15 @@ export const isBusinessDay = (date: string): boolean => {
   return dow !== 0 && dow !== 6 && !bankHolidays(parseDate(date)[0]).has(date);
 };
 
-/** When `period` is paid: 1st–15th on the 20th, 16th–end on the 5th of next month, moved earlier to a business day. */
-export function getPayDate(period: PayPeriod): string {
+/** The pay date before any weekend/holiday move: 1st–15th on the 20th, 16th–end on the 5th of next month. */
+export function scheduledPayDate(period: PayPeriod): string {
   const [y, m, d] = parseDate(period.start);
-  let pay = d === 1 ? ymd(y, m, 20) : m === 12 ? ymd(y + 1, 1, 5) : ymd(y, m + 1, 5);
+  return d === 1 ? ymd(y, m, 20) : m === 12 ? ymd(y + 1, 1, 5) : ymd(y, m + 1, 5);
+}
+
+/** When `period` is paid: its scheduled date, moved earlier to a business day. */
+export function getPayDate(period: PayPeriod): string {
+  let pay = scheduledPayDate(period);
   while (!isBusinessDay(pay)) pay = addDays(pay, -1);
   return pay;
 }
