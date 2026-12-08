@@ -9,12 +9,14 @@ import { fmtDate, fmtPeriod, money } from '../ui/format';
 import { PayBreakdown, VsScheduled } from '../ui/PaySummary';
 import { href, navigate } from '../ui/route';
 import YearPicker from '../ui/YearPicker';
+import Fold from '../ui/Fold';
+import { EffectiveRate, PaycheckColumns } from '../ui/YearCharts';
 import TotalsTable from '../ui/TotalsTable';
 import { MissingTablesWarning } from '../ui/TaxBreakdown';
 
 /** Year-to-date totals, grouped by pay date (how payroll and the W-2 count them). */
 export default function YearView({ year: yearParam }: { year?: number }) {
-  const { env, tax } = useUserData();
+  const { env, tax, rates } = useUserData();
   const year = yearParam ?? parseDate(env.today)[0];
   const periods = useMemo(() => payPeriodsPaidIn(year), [year]);
   const { paychecks, error } = usePaychecks(periods[0].start, periods.length);
@@ -62,6 +64,13 @@ export default function YearView({ year: yearParam }: { year?: number }) {
           <h3>Whole year</h3>
           <p className="muted small"><strong className="fg">{money(whole.gross)}</strong> actual + projected · <VsScheduled s={whole} /></p>
           <PayBreakdown s={whole} labels={['working your schedule', 'days done', 'days ahead']} />
+
+          <Fold title="Paychecks by pay type" remember="year.columns" summary={`${money(whole.gross)} across ${paychecks.length} paychecks`}>
+            <PaycheckColumns paychecks={paychecks} />
+          </Fold>
+          <Fold title="Effective hourly rate" remember="year.rate" summary="Gross ÷ paid hours, against your base rate">
+            <EffectiveRate paychecks={paychecks} rates={rates} />
+          </Fold>
 
           <h3>Paychecks</h3>
           <ul className="daylist">

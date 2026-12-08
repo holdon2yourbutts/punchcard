@@ -11,7 +11,8 @@ import TaxBreakdown from '../ui/TaxBreakdown';
 import { usePaychecks } from '../data/usePaychecks';
 import { useUserData } from '../data/userData';
 import { dayLabel, fmtDate, money } from '../ui/format';
-import { PayBreakdown, VsScheduled } from '../ui/PaySummary';
+import { VsScheduled } from '../ui/PaySummary';
+import { PacingBar, PayWaterfall } from '../ui/PayCharts';
 import { href, navigate } from '../ui/route';
 import TotalsTable from '../ui/TotalsTable';
 
@@ -79,7 +80,11 @@ export default function PayView({ period: periodParam }: { period?: string }) {
               {check.summary.scheduledGross > 0 && ' · '}
               {check.summary.paidHours.toFixed(2)} paid hrs · {check.summary.otHours.toFixed(2)} OT hrs
             </p>
-            <PayBreakdown s={check.summary} />
+            <PacingBar s={check.summary} />
+
+            <Fold title="How this check adds up" remember="pay.waterfall" summary={`Scheduled ${money(check.summary.scheduledGross)} → gross ${money(check.summary.gross)}${taxes && tax?.showTakeHome !== false ? ` → take-home ${money(taxes.net)}` : ''}`}>
+              <PayWaterfall s={check.summary} taxes={tax?.showTakeHome !== false ? taxes : null} />
+            </Fold>
 
             {tax?.showTakeHome !== false && (
               <Fold title="Take-home" remember="pay.takeHome" summary={taxes ? `${money(taxes.net)} after ${money(taxes.totalTaxes)} taxes and ${money(taxes.totalDeductions)} deductions` : 'Not set up yet'}>

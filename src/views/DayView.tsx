@@ -1,3 +1,5 @@
+import DayTimeline from '../ui/DayTimeline';
+import DayCalendar from '../ui/DayCalendar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { addDays } from '../engine/dates';
 import { DEFAULT_LUNCH } from '../engine/defaults';
@@ -93,18 +95,7 @@ export default function DayView({ date: dateParam }: { date?: string }) {
       <div className="pager">
         <button className="ghost" onClick={() => goTo(prevDate)} aria-label="Previous day">‹</button>
         <div className="pager-title">
-          {/* Looks like the Pay view's period button; the real date input sits invisibly on top so a tap opens the
-              phone's own date picker (showPicker covers desktop browsers, where clicking the text alone wouldn't). */}
-          <span className="date-picker">
-            <span className="picker-button" aria-hidden>{fmtDate(date, true)}</span>
-            <input
-              type="date"
-              value={date}
-              onChange={(e) => e.target.value && goTo(e.target.value)}
-              onClick={(e) => { try { e.currentTarget.showPicker?.(); } catch { /* already open, or not allowed */ } }}
-              aria-label={`Date: ${fmtDate(date, true)}`}
-            />
-          </span>
+          <DayCalendar date={date} today={env.today} onPick={goTo} />
         </div>
         <button className="ghost" onClick={() => goTo(addDays(date, 1))} aria-label="Next day">›</button>
       </div>
@@ -298,6 +289,7 @@ export default function DayView({ date: dateParam }: { date?: string }) {
         <TotalsTable totals={result.totals} premiums={calc.premiumPay > 0 ? [{ label: 'Early start 1–5am (extra half time)', amount: calc.premiumPay }] : []} />
 
         <h3>Timeline</h3>
+        <DayTimeline result={result} />
         <table>
           <thead><tr><th>Time</th><th>Hrs</th><th>Rate</th><th>Code</th></tr></thead>
           <tbody>
