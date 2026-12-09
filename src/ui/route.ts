@@ -1,4 +1,5 @@
-// Tiny hash router: #/ (home), #/pay/2026-12-01, #/bills, #/budget, #/transactions/Groceries, #/day/2026-12-05, #/schedules, #/year/2026, #/settings.
+// Tiny hash router: #/ (home), #/pay/2026-12-01, #/bills, #/budget, #/flow, #/transactions/Groceries, #/day/2026-12-05,
+// #/schedules, #/year/2026, #/more, #/settings, #/settings/bank.
 // Hash URLs work with the PWA's static hosting and keep the back button and bookmarks working.
 import { useSyncExternalStore } from 'react';
 import { isDate } from '../engine/dates';
@@ -12,7 +13,19 @@ export type Route =
   | { view: 'day'; date?: string }
   | { view: 'schedules' }
   | { view: 'year'; year?: number }
-  | { view: 'settings' };
+  | { view: 'flow' }
+  | { view: 'more' }
+  | { view: 'settings'; section?: SettingsSection };
+
+export type SettingsSection = 'pay' | 'paycheck' | 'taxes' | 'bank' | 'dates';
+export const SETTINGS_SECTIONS: SettingsSection[] = ['pay', 'paycheck', 'taxes', 'bank', 'dates'];
+export const SETTINGS_LABELS: Record<SettingsSection, string> = {
+  pay: 'Pay rate',
+  paycheck: 'Paycheck deposits',
+  taxes: 'Taxes & deductions',
+  bank: 'Bank connection',
+  dates: 'Important dates',
+};
 
 const safeDecode = (s: string) => {
   try {
@@ -28,7 +41,9 @@ export function parseRoute(hash: string): Route {
     case 'day': return { view: 'day', date: isDate(arg) ? arg : undefined };
     case 'schedules': return { view: 'schedules' };
     case 'year': return { view: 'year', year: /^\d{4}$/.test(arg ?? '') ? Number(arg) : undefined };
-    case 'settings': return { view: 'settings' };
+    case 'settings': return { view: 'settings', section: SETTINGS_SECTIONS.find((x) => x === arg) };
+    case 'flow': return { view: 'flow' };
+    case 'more': return { view: 'more' };
     case 'bills': return { view: 'bills' };
     case 'budget': return { view: 'budget' };
     case 'transactions': return { view: 'transactions', category: arg ? safeDecode(arg) : undefined };
@@ -43,6 +58,7 @@ export function href(r: Route): string {
     case 'day': return r.date ? `#/day/${r.date}` : '#/day';
     case 'year': return r.year ? `#/year/${r.year}` : '#/year';
     case 'home': return '#/';
+    case 'settings': return r.section ? `#/settings/${r.section}` : '#/settings';
     case 'transactions': return r.category ? `#/transactions/${encodeURIComponent(r.category)}` : '#/transactions';
     default: return `#/${r.view}`;
   }

@@ -198,7 +198,7 @@ export default function DayView({ date: dateParam }: { date?: string }) {
         {calc.input.dayType === 'dayOff2' && (
           <p className="muted">OT on the 1st day off ({fmtDate(prevDate)}): {hrs(carryMin)} hrs{prevRecord ? '' : ' (nothing logged)'}</p>
         )}
-        <p className="muted">Base rate {money(calc.baseRate)}/hr · <a href={href({ view: 'settings' })}>change</a>{rates.length > 1 ? ' (rate history in Settings)' : ''}</p>
+        <p className="muted">Base rate {money(calc.baseRate)}/hr · <a href={href({ view: 'settings', section: 'pay' })}>change</a>{rates.length > 1 ? ' (rate history in Settings)' : ''}</p>
       </section>
 
       <section className="card">

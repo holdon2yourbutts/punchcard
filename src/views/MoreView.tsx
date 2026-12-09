@@ -1,0 +1,40 @@
+import { useAuth } from '../auth/useAuth';
+import { href, type Route } from '../ui/route';
+
+const LINKS: { to: Route; label: string; sub: string }[] = [
+  { to: { view: 'flow' }, label: 'Cash flow', sub: 'Each month’s paychecks and bills, with your balance after each' },
+  { to: { view: 'bills' }, label: 'Bills & income', sub: 'What repeats, and which paycheck pays it' },
+  { to: { view: 'transactions' }, label: 'Transactions', sub: 'From your bank, with categories' },
+  { to: { view: 'year' }, label: 'Year', sub: 'Pay and hours by month' },
+  { to: { view: 'schedules' }, label: 'Schedules', sub: 'Your rotation and shifts' },
+  { to: { view: 'settings' }, label: 'Settings', sub: 'Pay rate, taxes, bank, important dates' },
+];
+
+/** Everything that isn't a tab. */
+export default function MoreView() {
+  const { user, signOut } = useAuth();
+  return (
+    <>
+      <ul className="nav-list card">
+        {LINKS.map((l) => (
+          <li key={l.label}>
+            <a href={href(l.to)}>
+              <span>
+                <span className="nav-list-label">{l.label}</span>
+                <span className="muted small">{l.sub}</span>
+              </span>
+              <span aria-hidden className="chev">›</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+      {user && (
+        <section className="card account">
+          {user.photoURL && <img src={user.photoURL} alt="" referrerPolicy="no-referrer" />}
+          <span className="account-name">{user.displayName ?? user.email}</span>
+          <button className="ghost" onClick={signOut}>Sign out</button>
+        </section>
+      )}
+    </>
+  );
+}

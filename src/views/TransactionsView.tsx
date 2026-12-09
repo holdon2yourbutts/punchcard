@@ -39,7 +39,7 @@ export default function TransactionsView({ category }: { category?: string }) {
         <a className="back-link" href={href({ view: 'home' })}>‹ Home</a>
         <h2>Transactions</h2>
         <p className="muted">
-          Connect your bank in <a href={href({ view: 'settings' })}>Settings → Bank connection</a> to see transactions here.
+          Connect your bank in <a href={href({ view: 'settings', section: 'bank' })}>Settings → Bank</a> to see transactions here.
         </p>
       </section>
     );

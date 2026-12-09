@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
+import { FoldSolo } from './foldSolo';
 
 /**
  * A section that opens and closes (native <details>, so it works with the keyboard and screen readers).
@@ -27,13 +28,14 @@ export default function Fold({ title, summary, card = false, open, remember, chi
   children: ReactNode;
 }) {
   const Heading = card ? 'h2' : 'h3';
-  const initial = remember ? (remembered(remember) ?? open) : open;
+  const solo = useContext(FoldSolo) && card;
+  const initial = solo || (remember ? (remembered(remember) ?? open) : open);
   return (
     <details
       className={card ? 'fold card' : 'fold'}
       open={initial}
       onToggle={
-        remember
+        remember && !solo
           ? (e) => {
               try {
                 localStorage.setItem(KEY + remember, e.currentTarget.open ? '1' : '0');

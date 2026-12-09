@@ -7,13 +7,15 @@ const names = (xs: { name: string }[]) => xs.map((x) => x.name || 'Unnamed').joi
 /** What's free to spend before the next paycheck, and how it's figured. */
 export default function SafeToSpendCard({ s, accountName, hasBudgets }: { s: SafeToSpend; accountName: string; hasBudgets: boolean }) {
   return (
-    <Fold card title="Safe to spend" summary={`${money(s.amount)} until payday, ${fmtDate(s.payday)}`} open remember="budget.safe">
+    <section className="card">
+      <h2>Safe to spend</h2>
       <p className={`gross${s.amount < 0 ? ' down' : ''}`}>{money(s.amount)}</p>
       <p className="muted small">
         {s.amount < 0
           ? `Bills before payday are more than ${accountName} has. Payday is ${fmtDate(s.payday)}.`
           : <>Until payday, {fmtDate(s.payday)}. About <strong>{money(s.perDay)}</strong> a day for {s.days} day{s.days === 1 ? '' : 's'}.</>}
       </p>
+      <Fold title="How it's figured" remember="budget.safe.how">
       <table className="breakdown">
         <caption className="sr-only">How safe to spend is figured</caption>
         <tbody>
@@ -37,6 +39,7 @@ export default function SafeToSpendCard({ s, accountName, hasBudgets }: { s: Saf
           <tr className="total"><td>Safe to spend</td><td className={`num${s.amount < 0 ? ' down' : ''}`}>{money(s.amount)}</td></tr>
         </tfoot>
       </table>
-    </Fold>
+      </Fold>
+    </section>
   );
 }

@@ -10,7 +10,6 @@ import { categoryList } from '../engine/bank';
 import { isDate } from '../engine/dates';
 import { fmtDate, money } from './format';
 import CostConfirm from './CostConfirm';
-import Fold from './Fold';
 
 interface Turn extends ChatTurn {
   budgets?: AdvisorAnswer['budgets'];
@@ -104,8 +103,14 @@ const pending = new Map<string, Promise<Outcome>>();
 /** Suggestion requests already made this session (by user and basis), so a failure isn't retried on every render. */
 const suggestAsked = new Set<string>();
 
-/** Chat with Claude about the budget: it sees a summary of balances, bills, pay and spending, and can propose budgets and savings goals to apply. */
-export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> }) {
+/** What was being typed, by user, so closing the panel doesn't lose it. */
+const drafts = new Map<string, string>();
+
+/**
+ * Chat with Claude about money and pay: it sees a summary of balances, bills, pay, hours and spending, and can propose
+ * budgets, savings goals and which paycheck pays which bills. Shown in the Ask Claude panel (ClaudeSheet).
+ */
+export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof useMoney>; onClose: () => void }) {
   const { uid, env, budget, saveBudget, bank, bankPrefs, saveBankPrefs } = useUserData();
   // This pay period and the next, with what's logged, for the shifts coming up.
   const { paychecks: upcoming } = usePaychecks(mp.today, 2);
@@ -116,7 +121,7 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
   const [chats, setChats] = useState<SavedChat<Turn>[] | null>(() => chatCache.get(uid) ?? null);
   const [chatsError, setChatsError] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [draft, setDraft] = useState(() => drafts.get(uid) ?? '');
   const [busy, setBusy] = useState(() => pending.has(uid));
   const [error, setError] = useState('');
   /** A question held back by the cost warning, with the chat it goes after. */
@@ -129,6 +134,10 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
   useEffect(() => {
     chatRef.current = chatId;
   }, [chatId]);
+
+  useEffect(() => {
+    drafts.set(uid, draft);
+  }, [uid, draft]);
 
   // Braces matter: an effect may only return a cleanup function, and scrollIntoView returns a Promise in newer browsers.
   // The saved chats, live from the account. Chats kept only on this device by an older version are moved there first.
@@ -316,14 +325,25 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
     }
   };
 
-  const last = [...turns].reverse().find((t) => t.role === 'assistant');
   return (
-    <Fold card title="Ask Claude" summary={last ? last.text.slice(0, 80) + (last.text.length > 80 ? '…' : '') : 'Budgets, goals and what-ifs'} open remember="budget.advisor">
+    <div className="advisor">
+      <div className="sheet-head">
+        <h2>Ask Claude</h2>
+        <div className="sheet-actions">
+          {turns.length > 0 && !showHistory && (
+            <button type="button" className="link" disabled={busy} onClick={startNew}>New chat</button>
+          )}
+          <button type="button" className="link" disabled={busy} aria-pressed={showHistory} onClick={() => setShowHistory((v) => !v)}>
+            {showHistory ? 'Back to chat' : 'History'}
+          </button>
+          <button type="button" className="ghost sheet-close" aria-label="Close" onClick={onClose}>✕</button>
+        </div>
+      </div>
+      <div className="sheet-body">
       {showHistory && (
         <div className="chat-history">
           <div className="chat-history-head">
             <strong>Previous chats</strong>
-            <button type="button" className="link" onClick={() => setShowHistory(false)}>Close</button>
           </div>
           {chatsError && !chats ? (
             <p className="warn small">Couldn't load your chats. Check your connection.</p>
@@ -347,13 +367,10 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
           {!!chats?.length && <p className="muted small">Saved to your account for 30 days after the last message.</p>}
         </div>
       )}
-      {turns.length === 0 && (
-        <p className="muted small">
-          Ask about your budget, a savings goal, or whether you can afford something. Claude sees a summary of your balances, bills, pay and
-          spending, and can draft budgets and savings plans for you to apply.
-        </p>
+      {turns.length === 0 && !showHistory && (
+        <p className="muted small">Ask about your budget, a goal, your hours, or whether you can afford something.</p>
       )}
-      <div className="chat">
+      <div className="chat" hidden={showHistory}>
         {turns.map((t, i) => (
           <div key={i} className={`bubble ${t.role}`}>
             <div className="bubble-text">{t.text}</div>
@@ -437,13 +454,14 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
           }}
         />
       )}
-      {turns.length === 0 && !confirm && (
+      {turns.length === 0 && !confirm && !showHistory && (
         <div className="chips">
           {chips.map((s) => (
             <button key={s} type="button" className="chip" disabled={busy} onClick={() => send(s)}>{s}</button>
           ))}
         </div>
       )}
+      </div>
       <form
         className="chat-input"
         onSubmit={(e) => {
@@ -466,19 +484,7 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
         />
         <button type="submit" disabled={busy || !draft.trim()}>Send</button>
       </form>
-      <p className="muted small">
-        Sends Claude (Anthropic) a summary of your accounts, bills, pay and spending. Not professional financial advice.
-        {turns.length > 0 && (
-          <>
-            {' · '}
-            <button type="button" className="link" disabled={busy} onClick={startNew}>New chat</button>
-          </>
-        )}
-        {' · '}
-        <button type="button" className="link" disabled={busy} onClick={() => setShowHistory((v) => !v)}>
-          Previous chats
-        </button>
-      </p>
-    </Fold>
+      <p className="muted tiny">Claude (Anthropic) sees a summary of your accounts, bills, pay and spending. Not professional financial advice.</p>
+    </div>
   );
 }

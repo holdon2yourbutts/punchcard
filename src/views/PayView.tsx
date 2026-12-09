@@ -6,8 +6,7 @@ import CodeDaysDialog from '../ui/CodeDaysDialog';
 import PeriodPicker from '../ui/PeriodPicker';
 import Fold from '../ui/Fold';
 import PayslipCheck from '../ui/PayslipCheck';
-import { paycheckTaxes, takeHomeSettings } from '../engine/taxes';
-import { paycheckArrival } from '../engine/budget';
+import { paycheckTaxes } from '../engine/taxes';
 import TaxBreakdown from '../ui/TaxBreakdown';
 import { usePaychecks } from '../data/usePaychecks';
 import { useUserData } from '../data/userData';
@@ -16,34 +15,9 @@ import { VsScheduled } from '../ui/PaySummary';
 import { PacingBar, PayWaterfall } from '../ui/PayCharts';
 import { href, navigate } from '../ui/route';
 import TotalsTable from '../ui/TotalsTable';
+import TrendTiles from '../ui/TrendTiles';
+import { TREND_CHECKS } from '../data/useMoney';
 import { DepositCheck, WithholdingDragNote } from '../ui/PayExtras';
-
-/** The next paycheck's date and amount; links to its period. Also shown on Home. */
-export function NextPaycheck() {
-  const { env, tax, budget } = useUserData();
-  const period = nextPaycheckPeriod(env.today);
-  const { paychecks } = usePaychecks(period.start, 1);
-  const check = paychecks?.[0];
-  const t = takeHomeSettings(tax);
-  const net = check && t ? paycheckTaxes(check.summary.gross, t, { year: parseDate(check.payDate)[0] }).net : null;
-  return (
-    <a className="card next" href={href({ view: 'pay', period: period.start })}>
-      <span className="muted">
-        Next paycheck · {check ? fmtDate(paycheckArrival(check.period, budget.paycheckDayEarly)) : '…'}
-        {check && paycheckArrival(check.period, budget.paycheckDayEarly) !== check.payDate && ` (payday ${fmtDate(check.payDate)})`}
-      </span>
-      <span className="next-amount">{check ? money(check.summary.gross) : '…'}</span>
-      {net !== null && <span className="small">≈ <strong>{money(net)}</strong> take-home</span>}
-      {check && (
-        <span className="small">
-          <VsScheduled s={check.summary} />
-          {check.summary.projectedGross > 0 && <span className="muted"> · {money(check.summary.projectedGross)} projected</span>}
-        </span>
-      )}
-      {check && check.summary.gross > 0 && <PacingBar s={check.summary} />}
-    </a>
-  );
-}
 
 export default function PayView({ period: periodParam }: { period?: string }) {
   const { env, schedules, tax } = useUserData();
@@ -77,8 +51,9 @@ export default function PayView({ period: periodParam }: { period?: string }) {
         {check && (
           <>
             <p className="muted">{check.payDate < env.today ? 'Paid' : 'Pays'} {fmtDate(check.payDate, true)}</p>
-            <p className="gross">{money(check.summary.gross)}</p>
+            <p className="gross">{money(taxes && tax?.showTakeHome !== false ? taxes.net : check.summary.gross)}</p>
             <p className="muted small">
+              {taxes && tax?.showTakeHome !== false ? <>Take-home · {money(check.summary.gross)} gross · </> : 'Gross · '}
               <VsScheduled s={check.summary} />
               {check.summary.scheduledGross > 0 && ' · '}
               {check.summary.paidHours.toFixed(2)} paid hrs · {check.summary.otHours.toFixed(2)} OT hrs
@@ -97,7 +72,7 @@ export default function PayView({ period: periodParam }: { period?: string }) {
                     <WithholdingDragNote gross={check.summary.gross} payDate={check.payDate} tax={tax} />
                   </>
                 ) : (
-                  <p className="muted small"><a href={href({ view: 'settings' })}>Set up taxes and deductions</a> to see take-home pay.</p>
+                  <p className="muted small"><a href={href({ view: 'settings', section: 'taxes' })}>Set up taxes and deductions</a> to see take-home pay.</p>
                 )}
               </Fold>
             )}
@@ -172,6 +147,21 @@ export default function PayView({ period: periodParam }: { period?: string }) {
           </>
         )}
       </section>
+
+      <RecentPaychecks />
     </>
+  );
+}
+
+/** The last few paychecks side by side (moved here from Home). */
+function RecentPaychecks() {
+  const { env } = useUserData();
+  const { paychecks } = usePaychecks(shiftPayPeriod(nextPaycheckPeriod(env.today), -TREND_CHECKS).start, TREND_CHECKS);
+  const paid = (paychecks ?? []).filter((c) => c.payDate < env.today && c.summary.projectedGross === 0);
+  if (!paid.length) return null;
+  return (
+    <Fold card title={`Last ${paid.length} paychecks`} summary={paid.map((c) => money(c.summary.gross)).slice(-3).join(' · ')} remember="pay.recent">
+      <TrendTiles paychecks={paid} />
+    </Fold>
   );
 }
