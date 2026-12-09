@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
+import { newChatId, openChatId, setOpenChat, takeLocalChats, type SavedChat } from '../data/advisorChats';
 import { advisorContext } from '../data/advisorContext';
 import { askAdvisor, type AdvisorAnswer, type ChatTurn } from '../data/aiApi';
 import type { useMoney } from '../data/useMoney';
 import { usePaychecks } from '../data/usePaychecks';
+import { deleteChat, saveChat, watchChats } from '../data/store';
 import { useUserData } from '../data/userData';
 import { categoryList } from '../engine/bank';
 import { isDate } from '../engine/dates';
@@ -21,7 +23,6 @@ type Applied = 'budgets' | 'goal' | 'bills';
 const APPLIED: Applied[] = ['budgets', 'goal', 'bills'];
 
 const STARTERS = ['Draft budgets for my categories', 'Which paycheck should pay which bills?', 'I want to save $1,000 for Christmas', 'Where can I cut back?'];
-const storeKey = (uid: string) => `punchcard.advisor.${uid}`;
 const newId = () => (crypto.randomUUID?.() ?? String(Date.now() + Math.random())).slice(0, 8);
 
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v));
@@ -60,24 +61,31 @@ function cleanTurn(t: unknown): Turn | null {
   return { role: o.role, text: o.text, budgets: cleanBudgets(o.budgets), goal: cleanGoal(o.goal), billPlan: cleanBillPlan(o.billPlan), applied };
 }
 
-function load(uid: string): Turn[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(storeKey(uid)) ?? '[]');
-    return Array.isArray(v) ? v.map(cleanTurn).filter((t): t is Turn => t !== null) : [];
-  } catch {
-    return [];
-  }
+/** The latest saved chats by user, so a remounted card shows them at once. */
+const chatCache = new Map<string, SavedChat<Turn>[]>();
+
+/** The chat open in this visit (a new empty one after the app was closed), with what's known of it so far. */
+function openChat(uid: string): { id: string; turns: Turn[] } {
+  const open = openChatId(uid);
+  const chat = open ? chatCache.get(uid)?.find((c) => c.id === open) : undefined;
+  return { id: open ?? newChatId(), turns: chat?.turns ?? [] };
 }
 
-function store(uid: string, turns: Turn[]) {
-  try {
-    localStorage.setItem(storeKey(uid), JSON.stringify(turns.slice(-40)));
-  } catch {
-    /* not kept on this device */
-  }
+/** Saves without waiting: offline, Firestore keeps it on the device and sends it later. */
+function keep(uid: string, id: string, turns: Turn[], updated?: number) {
+  if (turns.length) saveChat(uid, id, turns, updated).catch((e) => console.error('chat not saved', e));
+}
+
+/** "Today", "Yesterday", or "Dec 3". */
+function when(ms: number): string {
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const ago = Math.round((day(new Date()) - day(new Date(ms))) / 86_400_000);
+  return ago === 0 ? 'Today' : ago === 1 ? 'Yesterday' : new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 
 interface Outcome {
+  /** The chat it was asked in. */
+  chatId: string;
   turns: Turn[];
   error?: string;
   /** The question to put back in the box when it failed. */
@@ -95,24 +103,59 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
   const { uid, env, budget, saveBudget, bank, bankPrefs, saveBankPrefs } = useUserData();
   // This pay period and the next, with what's logged, for the shifts coming up.
   const { paychecks: upcoming } = usePaychecks(mp.today, 2);
-  const [turns, setTurns] = useState<Turn[]>(() => load(uid));
+  const [start] = useState(() => openChat(uid));
+  const [chatId, setChatId] = useState(start.id);
+  const [turns, setTurns] = useState<Turn[]>(start.turns);
+  /** Saved chats from the account, newest first (null until they've loaded). */
+  const [chats, setChats] = useState<SavedChat<Turn>[] | null>(() => chatCache.get(uid) ?? null);
+  const [chatsError, setChatsError] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(() => pending.has(uid));
   const [error, setError] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
+  const chatRef = useRef(chatId);
+  useEffect(() => {
+    chatRef.current = chatId;
+  }, [chatId]);
 
   // Braces matter: an effect may only return a cleanup function, and scrollIntoView returns a Promise in newer browsers.
+  // The saved chats, live from the account. Chats kept only on this device by an older version are moved there first.
   useEffect(() => {
-    store(uid, turns);
-  }, [turns, uid]);
+    for (const c of takeLocalChats(uid, cleanTurn)) keep(uid, c.id, c.turns, c.updated);
+    return watchChats(
+      uid,
+      cleanTurn,
+      (list) => {
+        chatCache.set(uid, list);
+        setChats(list);
+        setChatsError(false);
+        // Reloaded mid-chat: show it once it has loaded (unless something's already been typed into it).
+        const open = list.find((c) => c.id === chatRef.current);
+        if (open) setTurns((ts) => (ts.length ? ts : open.turns));
+      },
+      (e) => {
+        console.error('chats not loaded', e);
+        setChatsError(true);
+      },
+    );
+  }, [uid]);
+
+  // Save the open chat when it changes; just opening or loading one isn't a change.
+  useEffect(() => {
+    setOpenChat(uid, chatId);
+    const saved = chatCache.get(uid)?.find((c) => c.id === chatId);
+    if (saved && JSON.stringify(saved.turns) === JSON.stringify(turns.slice(-saved.turns.length || undefined))) return;
+    keep(uid, chatId, turns);
+  }, [turns, uid, chatId]);
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [turns.length, busy]);
 
   const settle = (o: Outcome) => {
     if (!mounted.current) return;
-    setTurns(o.turns);
+    if (o.chatId === chatRef.current) setTurns(o.turns);
     if (o.error) {
       setError(o.error);
       setDraft(o.draft ?? '');
@@ -140,6 +183,7 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
     setDraft('');
     setError('');
     setBusy(true);
+    const id = chatId;
     const p: Promise<Outcome> = askAdvisor(
       next.map(({ role, text: t }) => ({ role, text: t })),
       advisorContext(mp, budget, bank, bankPrefs, { env, upcoming }),
@@ -147,11 +191,11 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
       .then((a): Outcome => {
         const reply = cleanTurn({ ...a, role: 'assistant', text: a?.reply });
         if (!reply) throw new Error('Claude’s answer came back empty. Try again.');
-        return { turns: [...next, reply] };
+        return { chatId: id, turns: [...next, reply] };
       })
-      .catch((e): Outcome => ({ turns: base, error: e instanceof Error ? e.message : String(e), draft: q }))
+      .catch((e): Outcome => ({ chatId: id, turns: base, error: e instanceof Error ? e.message : String(e), draft: q }))
       .then((o) => {
-        store(uid, o.turns);
+        keep(uid, o.chatId, o.turns);
         pending.delete(uid);
         return o;
       });
@@ -216,9 +260,64 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
     }
   };
 
+  const startNew = () => {
+    setChatId(newChatId());
+    setTurns([]);
+    setDraft('');
+    setError('');
+    setShowHistory(false);
+  };
+
+  const openSaved = (c: SavedChat<Turn>) => {
+    setChatId(c.id);
+    setTurns(c.turns);
+    setDraft('');
+    setError('');
+    setShowHistory(false);
+  };
+
+  const removeSaved = (id: string) => {
+    deleteChat(uid, id).catch((e) => {
+      console.error(e);
+      setError("Couldn't delete that chat. Check your connection and try again.");
+    });
+    if (id === chatId) {
+      setChatId(newChatId());
+      setTurns([]);
+    }
+  };
+
   const last = [...turns].reverse().find((t) => t.role === 'assistant');
   return (
     <Fold card title="Ask Claude" summary={last ? last.text.slice(0, 80) + (last.text.length > 80 ? '…' : '') : 'Budgets, goals and what-ifs'} open remember="budget.advisor">
+      {showHistory && (
+        <div className="chat-history">
+          <div className="chat-history-head">
+            <strong>Previous chats</strong>
+            <button type="button" className="link" onClick={() => setShowHistory(false)}>Close</button>
+          </div>
+          {chatsError && !chats ? (
+            <p className="warn small">Couldn't load your chats. Check your connection.</p>
+          ) : !chats ? (
+            <p className="muted small">Loading…</p>
+          ) : chats.length === 0 ? (
+            <p className="muted small">No saved chats yet. Chats are kept for 30 days after the last message.</p>
+          ) : (
+            <ul>
+              {chats.map((c) => (
+                <li key={c.id} className={c.id === chatId ? 'on' : undefined}>
+                  <button type="button" className="chat-history-open" onClick={() => openSaved(c)}>
+                    <span>{c.title}</span>
+                    <span className="muted small">{when(c.updated)} · {c.turns.length} message{c.turns.length === 1 ? '' : 's'}</span>
+                  </button>
+                  <button type="button" className="link small" aria-label={`Delete "${c.title}"`} onClick={() => removeSaved(c.id)}>Delete</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {!!chats?.length && <p className="muted small">Saved to your account for 30 days after the last message.</p>}
+        </div>
+      )}
       {turns.length === 0 && (
         <p className="muted small">
           Ask about your budget, a savings goal, or whether you can afford something. Claude sees a summary of your balances, bills, pay and
@@ -333,9 +432,13 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
         {turns.length > 0 && (
           <>
             {' · '}
-            <button type="button" className="link" disabled={busy} onClick={() => { setTurns([]); setError(''); }}>New conversation</button>
+            <button type="button" className="link" disabled={busy} onClick={startNew}>New chat</button>
           </>
         )}
+        {' · '}
+        <button type="button" className="link" disabled={busy} onClick={() => setShowHistory((v) => !v)}>
+          Previous chats
+        </button>
       </p>
     </Fold>
   );

@@ -443,6 +443,14 @@ h2 a.tile-link:hover { color: var(--accent); }
 .proposal table { margin-bottom: 8px; }
 .chat-input { display: flex; gap: 8px; align-items: flex-end; margin: 8px 0; }
 .chat-input textarea { flex: 1; min-height: 44px; resize: vertical; font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--fg); }
+.chat-history { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.chat-history-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+.chat-history ul { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow-y: auto; }
+.chat-history li { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+.chat-history li:last-child { border-bottom: none; }
+.chat-history li.on .chat-history-open > span:first-child { font-weight: 600; }
+.chat-history-open { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 0; min-height: 44px; border: none; background: none; color: var(--fg); text-align: left; font: inherit; }
+.chat-history-open > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .claude-sort { margin: 4px 0 8px; }
 .claude-review { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
 .claude-review h3 { margin: 0 0 6px; font-size: .95rem; }

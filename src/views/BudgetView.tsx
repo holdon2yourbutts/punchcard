@@ -6,6 +6,7 @@ import { daysInMonth } from '../engine/dates';
 import { billFromRecurring, type Recurring } from '../engine/recurring';
 import MonthPlanCard from '../ui/MonthPlanCard';
 import AdvisorCard from '../ui/AdvisorCard';
+import { setOpenChat } from '../data/advisorChats';
 import ErrorBoundary from '../ui/ErrorBoundary';
 import RepeatingCard from '../ui/RepeatingCard';
 import SafeToSpendCard from '../ui/SafeToSpendCard';
@@ -49,14 +50,8 @@ export default function BudgetView() {
       {bankOn && (
         <ErrorBoundary
           name="Ask Claude"
-          resetLabel="Clear the conversation"
-          onReset={() => {
-            try {
-              localStorage.removeItem(`punchcard.advisor.${uid}`);
-            } catch {
-              /* nothing saved */
-            }
-          }}
+          resetLabel="Start a new chat"
+          onReset={() => setOpenChat(uid, null)}
         >
           <AdvisorCard mp={mp} />
         </ErrorBoundary>

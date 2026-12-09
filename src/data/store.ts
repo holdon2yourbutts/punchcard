@@ -6,9 +6,11 @@
 //   users/{uid}/days/{YYYY-MM-DD}  DayRecord: punches, entries, optional override
 //   users/{uid}/config/bank        BankPrefs: which account is checking
 //   users/{uid}/bank/snapshot      BankSnapshot: balances and transactions, written by Cloud Functions (functions/)
-import { collection, deleteField, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, type DocumentData } from 'firebase/firestore';
+//   users/{uid}/advisorChats/{id}  Ask Claude conversations: title, updated (ms), turns; deleted 30 days after the last message
+import { collection, deleteDoc, deleteField, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, type DocumentData } from 'firebase/firestore';
 import type { Payslip, Payslips } from '../engine/payslips';
 import { db } from '../firebase';
+import { chatFrom, chatTitle, isExpired, MAX_TURNS, pruneChats, type SavedChat } from './advisorChats';
 import { isDate, localToday } from '../engine/dates';
 import type { BankAccount, BankPrefs, BankSnapshot, BankTxn, BillLink } from '../engine/bank';
 import { dedupeTxns } from '../engine/bank';
@@ -25,6 +27,8 @@ const bankPrefsRef = (uid: string) => doc(db, 'users', uid, 'config', 'bank');
 const bankSnapshotRef = (uid: string) => doc(db, 'users', uid, 'bank', 'snapshot');
 const daysCol = (uid: string) => collection(db, 'users', uid, 'days');
 const dayRef = (uid: string, date: string) => doc(db, 'users', uid, 'days', date);
+const chatsCol = (uid: string) => collection(db, 'users', uid, 'advisorChats');
+const chatRef = (uid: string, id: string) => doc(db, 'users', uid, 'advisorChats', id);
 
 const arr = <T,>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 const DAY_TYPES: DayType[] = ['workday', 'dayOff1', 'dayOff2'];
@@ -298,6 +302,36 @@ export function watchBankPrefs(uid: string, onData: (p: BankPrefs) => void, onEr
 
 export function saveBankPrefs(uid: string, prefs: BankPrefs): Promise<void> {
   return setDoc(bankPrefsRef(uid), { ...prefs, updatedAt: serverTimestamp() });
+}
+
+// ---- Ask Claude conversations ----
+
+/**
+ * The saved conversations, newest first — live, so a chat from another device shows up. Chats past 30 days are
+ * deleted as they're found.
+ */
+export function watchChats<T>(uid: string, clean: (t: unknown) => T | null, onData: (chats: SavedChat<T>[]) => void, onError: (e: Error) => void) {
+  return onSnapshot(
+    chatsCol(uid),
+    (snap) => {
+      const now = Date.now();
+      const chats = snap.docs.map((d) => chatFrom(d.id, d.data(), clean, now));
+      for (const c of chats) if (isExpired(c.updated, now)) deleteDoc(chatRef(uid, c.id)).catch((e) => console.error('chat cleanup failed', e));
+      onData(pruneChats(chats, now));
+    },
+    onError,
+  );
+}
+
+/** Saves a conversation (its last 40 messages); `updated` defaults to now. */
+export function saveChat<T extends { role: string; text: string }>(uid: string, id: string, turns: T[], updated = Date.now()): Promise<void> {
+  const kept = turns.slice(-MAX_TURNS);
+  // JSON round trip drops undefined fields, which Firestore won't store.
+  return setDoc(chatRef(uid, id), { title: chatTitle(kept), updated, turns: JSON.parse(JSON.stringify(kept)) });
+}
+
+export function deleteChat(uid: string, id: string): Promise<void> {
+  return deleteDoc(chatRef(uid, id));
 }
 
 // ---- Offline-aware writes ----
