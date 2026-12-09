@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { caAllowanceCredit, DEFAULT_TAX_SETTINGS, dependentCredits, LATEST_TAX_YEAR, paycheckTaxes, paychecksTaxes, takeHomeSettings, type TaxSettings } from './taxes';
+import { caAllowanceCredit, DEFAULT_TAX_SETTINGS, dependentCredits, LATEST_TAX_YEAR, paycheckTaxes, paychecksTaxes, takeHomeSettings, withholdingDrag, type TaxSettings } from './taxes';
 
 const d = (name: string, amount: number, type: 'pretax' | 'retirement' | 'aftertax') => ({ id: name, name, amount, type });
 
@@ -108,5 +108,25 @@ describe('take-home switch', () => {
     expect(takeHomeSettings({ ...DEFAULT_TAX_SETTINGS, showTakeHome: undefined })).not.toBeNull(); // older saved settings
     expect(takeHomeSettings({ ...DEFAULT_TAX_SETTINGS, showTakeHome: false })).toBeNull();
     expect(takeHomeSettings(null)).toBeNull();
+  });
+});
+
+describe('withholdingDrag', () => {
+  const year = Array.from({ length: 24 }, (_, i) => (i === 5 ? 6000 : 3000));
+  it('shows a big overtime check withheld above the year rate, and a normal one a little below', () => {
+    const big = withholdingDrag(6000, year, DEFAULT_TAX_SETTINGS, 2026)!;
+    const normal = withholdingDrag(3000, year, DEFAULT_TAX_SETTINGS, 2026)!;
+    expect(big.extra).toBeGreaterThan(50);
+    expect(normal.extra).toBeLessThan(0);
+    expect(big.withheld).toBeCloseTo(big.atYearRate + big.extra, 2);
+    // Across the year it roughly evens out (brackets are convex, so not exactly).
+    expect(Math.abs(big.extra + 23 * normal.extra)).toBeLessThan(big.extra);
+  });
+  it('ignores fixed extra withholding and handles empty input', () => {
+    const plain = withholdingDrag(6000, year, DEFAULT_TAX_SETTINGS, 2026)!;
+    const withExtra = withholdingDrag(6000, year, { ...DEFAULT_TAX_SETTINGS, federal: { ...DEFAULT_TAX_SETTINGS.federal, extra: 100 } }, 2026)!;
+    expect(withExtra.extra).toBeCloseTo(plain.extra, 2);
+    expect(withholdingDrag(0, year, DEFAULT_TAX_SETTINGS, 2026)).toBeNull();
+    expect(withholdingDrag(3000, [], DEFAULT_TAX_SETTINGS, 2026)).toBeNull();
   });
 });

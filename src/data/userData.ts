@@ -6,6 +6,7 @@ import type { LiveDays } from './useLiveDays';
 import type { TaxSettings } from '../engine/taxes';
 import type { Budget } from '../engine/budget';
 import type { Payslip, Payslips } from '../engine/payslips';
+import type { BankPrefs, BankSnapshot } from '../engine/bank';
 
 export interface UserData {
   uid: string;
@@ -28,6 +29,10 @@ export interface UserData {
   /** Actual payslip amounts, by pay period start. */
   payslips: Payslips;
   savePayslip: (periodStart: string, slip: Payslip | null) => Promise<void>;
+  /** Balances and transactions from the connected bank; null when none is connected (or not loaded yet). */
+  bank: BankSnapshot | null;
+  bankPrefs: BankPrefs;
+  saveBankPrefs: (prefs: BankPrefs) => Promise<void>;
 }
 
 export const UserDataContext = createContext<UserData | null>(null);

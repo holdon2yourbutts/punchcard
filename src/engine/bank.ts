@@ -1,0 +1,391 @@
+// Bank data (from SimpleFIN, via Cloud Functions) lined up against the budget: which bills have cleared, which
+// paychecks and income landed, what's being spent outside bills, and where the checking balance is headed.
+import { addDays, dayDiff } from './dates';
+import { occurrences, type Bill, type FlowRow } from './budget';
+
+export interface BankAccount {
+  id: string;
+  name: string;
+  institution: string;
+  currency: string;
+  balance: number;
+  /** Available balance, when the bank reports one that differs. */
+  available: number | null;
+  /** When the bank last reported the balance (epoch seconds). */
+  balanceDate: number;
+}
+
+export interface BankTxn {
+  id: string;
+  account: string;
+  /** Posted date, local, YYYY-MM-DD. */
+  date: string;
+  /** Positive = money in. */
+  amount: number;
+  description: string;
+  pending: boolean;
+}
+
+export interface BankSnapshot {
+  /** Epoch milliseconds of the last refresh. */
+  syncedAt: number;
+  accounts: BankAccount[];
+  /** Newest first. */
+  transactions: BankTxn[];
+  /** Messages from SimpleFIN to show (reconnect a bank, etc.). */
+  errors: string[];
+  /** SimpleFIN turned the connection down: reconnect needed. */
+  revoked: boolean;
+}
+
+/** Which account is checking (for the balance on Coming up), and your category picks. Saved in users/{uid}/config/bank. */
+export interface BankPrefs extends CategoryChoices {
+  checkingAccount: string | null;
+  /** Charges you linked to bills, by transaction id. */
+  billLinks: Record<string, BillLink>;
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Words in a name worth matching on ("PG&E Electric" → pge, electric). */
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[&'.]/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 2 && !STOP.has(w));
+const STOP = new Set(['the', 'and', 'bill', 'payment', 'pmt', 'autopay', 'auto', 'pay', 'online', 'ach', 'debit', 'credit', 'card', 'loan', 'inc', 'llc', 'com', 'www']);
+
+/**
+ * True when a meaningful word of the budget item's name shows up in the bank's description. Two-letter words (VA,
+ * GM…) must stand alone; longer ones can be part of a word (PGE in PGEWEBPAY).
+ */
+export const nameMatches = (name: string, description: string) => {
+  const desc = description.toLowerCase().replace(/[&'.]/g, '');
+  return words(name).some((w) => (w.length > 2 ? desc.includes(w) : new RegExp(`(^|[^a-z0-9])${w}([^a-z0-9]|$)`).test(desc)));
+};
+
+export interface Expected {
+  /** Caller's key for the item (a bill due date, a paycheck…). */
+  key: string;
+  name: string;
+  /** When it's due or expected to arrive. */
+  date: string;
+  /** Expected amount, positive. */
+  amount: number;
+}
+
+export interface Match {
+  /** The transaction (the latest, when several pay one bill). */
+  txn: BankTxn;
+  /** Every transaction counted: one, or several when you linked a split payment. */
+  txns: BankTxn[];
+  /** What actually went out (or came in), as a positive amount. */
+  paid: number;
+  /** Actual minus expected (as positive amounts): a bill that came in higher is positive. */
+  diff: number;
+  /** You linked it, rather than it being matched automatically. */
+  manual?: boolean;
+}
+
+/**
+ * Pairs expected items with transactions, each transaction used at most once. `sign` is −1 for bills (money out) and
+ * +1 for income. A transaction counts when it's within `days` of the date and close in amount: within `tolerance`
+ * (a share of the amount) when the name matches, or within `bareTolerance` (default: within a dollar) when it doesn't.
+ * The closest pairs (amount first, then date) are taken first.
+ */
+export function matchExpected(
+  items: Expected[],
+  txns: BankTxn[],
+  opts: { sign: 1 | -1; days: number; tolerance: number; bareTolerance?: number },
+): Map<string, Match> {
+  const candidates: { item: Expected; txn: BankTxn; score: number }[] = [];
+  for (const item of items) {
+    if (!(item.amount > 0)) continue;
+    for (const txn of txns) {
+      if (Math.sign(txn.amount) !== opts.sign) continue;
+      const gap = Math.abs(dayDiff(item.date, txn.date));
+      if (gap > opts.days) continue;
+      const off = Math.abs(Math.abs(txn.amount) - item.amount) / item.amount;
+      const named = nameMatches(item.name, txn.description);
+      const limit = named ? opts.tolerance : (opts.bareTolerance ?? 1 / item.amount);
+      if (off > limit + 1e-9) continue;
+      candidates.push({ item, txn, score: off * 10 + gap / 30 - (named ? 0.5 : 0) });
+    }
+  }
+  candidates.sort((a, b) => a.score - b.score);
+  const out = new Map<string, Match>();
+  const used = new Set<string>();
+  for (const c of candidates) {
+    if (out.has(c.item.key) || used.has(c.txn.id)) continue;
+    out.set(c.item.key, { txn: c.txn, txns: [c.txn], paid: Math.abs(c.txn.amount), diff: round2(Math.abs(c.txn.amount) - c.item.amount) });
+    used.add(c.txn.id);
+  }
+  return out;
+}
+
+/** Bills: posted up to a week either side of the due date; up to 35% off when the name matches (utility bills vary). */
+export const matchBills = (items: Expected[], txns: BankTxn[]) => matchExpected(items, txns, { sign: -1, days: 7, tolerance: 0.35 });
+
+/**
+ * Deposits: within 4 days of the expected date. Paychecks vary with hours and withholding, so up to 25% off; and
+ * since payroll deposits rarely carry a name you'd type, a close amount alone (within 10%) counts too.
+ */
+export const matchDeposits = (items: Expected[], txns: BankTxn[]) => matchExpected(items, txns, { sign: 1, days: 4, tolerance: 0.25, bareTolerance: 0.1 });
+
+// ---- Charges you linked to a bill ----
+
+/** A transaction you said pays a bill's due date. Saved with BankPrefs, by transaction id. */
+export interface BillLink {
+  bill: string;
+  /** The due date (as scheduled) it pays. */
+  due: string;
+}
+
+/** The key Coming up uses for one due date of a bill. */
+export const billKey = (billId: string, due: string) => `b${billId}${due}`;
+
+/** The bill's due date closest to a charge's date (within about six weeks), for linking it. Ties go to the later one. */
+export function nearestDue(bill: Bill, date: string): string | null {
+  const dues = occurrences(bill.recurrence, addDays(date, -45), addDays(date, 45)).map((o) => o.due);
+  let best: string | null = null;
+  for (const due of dues) {
+    if (best === null || Math.abs(dayDiff(due, date)) <= Math.abs(dayDiff(best, date))) best = due;
+  }
+  return best;
+}
+
+/**
+ * matchBills, with your links first: a due date you linked charges to is paid by them (summed, for a split
+ * payment), and linked charges are never matched to anything else automatically.
+ */
+export function matchBillsWithLinks(items: Expected[], txns: BankTxn[], links: Record<string, BillLink>): Map<string, Match> {
+  const byId = new Map(txns.map((t) => [t.id, t]));
+  const linked = new Map<string, BankTxn[]>();
+  for (const [id, link] of Object.entries(links)) {
+    const t = byId.get(id);
+    if (!t) continue;
+    const key = billKey(link.bill, link.due);
+    linked.set(key, [...(linked.get(key) ?? []), t]);
+  }
+  const out = new Map<string, Match>();
+  for (const item of items) {
+    const ts = linked.get(item.key);
+    if (!ts) continue;
+    const sorted = [...ts].sort((a, b) => b.date.localeCompare(a.date));
+    const paid = round2(-ts.reduce((s, t) => s + t.amount, 0));
+    out.set(item.key, { txn: sorted[0], txns: sorted, paid, diff: round2(paid - item.amount), manual: true });
+  }
+  const auto = matchBills(items.filter((i) => !out.has(i.key)), txns.filter((t) => !(t.id in links)));
+  for (const [k, m] of auto) out.set(k, m);
+  return out;
+}
+
+/** A bill's recent actual amounts (from cleared or linked charges), newest first, for updating its estimate. */
+export function recentActuals(bill: Bill, txns: BankTxn[], links: Record<string, BillLink>, today: string, days = 60): { due: string; paid: number }[] {
+  const items = occurrences(bill.recurrence, addDays(today, -days), addDays(today, 7)).map((o): Expected => ({ key: billKey(bill.id, o.due), name: bill.name, date: o.due, amount: bill.amount }));
+  const matches = matchBillsWithLinks(items, txns, links);
+  return items.flatMap((i) => {
+    const m = matches.get(i.key);
+    return m ? [{ due: i.date, paid: m.paid }] : [];
+  }).reverse();
+}
+
+// ---- Spending outside bills ----
+
+/** Money moving between your own accounts, or paying a card off: not spending (the card's purchases are). */
+const TRANSFER = /\b(transfer|xfer|tfr|to savings|from savings|to checking|from checking|payment thank you|thank you for your payment|card ?payment|crd ?pmt|epay|autopay payment|online payment|internet payment|mobile payment|venmo cashout|brokerage|vanguard|fidelity|schwab)\b/i;
+
+/** Built-in spending categories, in display order. You can add your own. */
+export const CATEGORIES = ['Groceries', 'Gas & charging', 'Dining', 'Shopping', 'Other'];
+/** Transfers, card payments, savings: money that moved, not money spent. Left out of spending. */
+export const NOT_SPENDING = 'Not spending';
+
+const CATEGORY_RULES: [string, RegExp][] = [
+  ['Groceries', /\b(safeway|vons|ralphs|albertsons|kroger|trader joe|whole foods|sprouts|aldi|costco|sam'?s club|winco|grocery|grocer|market|food ?4 ?less|stater|smart ?& ?final|save ?mart|raley|lucky|h-?e-?b|publix|wegmans|commissary)\b/i],
+  ['Gas & charging', /\b(chevron|shell|arco|exxon|mobil|76|valero|circle k|texaco|sinclair|marathon|speedway|gas|fuel|tesla supercharg\w*|supercharg\w*|electrify america|chargepoint|evgo|blink|ev ?charg\w*)\b/i],
+  ['Dining', /\b(restaurant|cafe|coffee|starbucks|dutch bros|peet|mcdonald|burger|taco|chipotle|subway|pizza|domino|wendy|in-n-out|chick-fil-a|panda|doordash|uber ?eats|grubhub|postmates|kitchen|grill|diner|bar & grill|sushi|bakery)\b/i],
+  ['Shopping', /\b(amazon|amzn|target|walmart|best buy|home depot|lowe'?s|ikea|etsy|ebay|apple\.com|nordstrom|macy|kohl|ross|tj ?maxx|marshalls|old navy|gap|nike|shein|temu)\b/i],
+];
+
+/** The automatic guess from the bank's description. */
+export const categorize = (description: string): string =>
+  TRANSFER.test(description) ? NOT_SPENDING : (CATEGORY_RULES.find(([, re]) => re.test(description))?.[0] ?? 'Other');
+
+/** Categories you picked. Saved with BankPrefs. */
+export interface CategoryChoices {
+  /** By transaction id. */
+  byTxn: Record<string, string>;
+  /**
+   * Keyword rules: words (space-separated, lowercase) → category. A transaction whose description has all of a rule's
+   * words gets its category, past and future.
+   */
+  rules: Record<string, string>;
+  /** Categories you added. */
+  custom: string[];
+}
+
+export const NO_CHOICES: CategoryChoices = { byTxn: {}, rules: {}, custom: [] };
+
+/** A description's words, for keywords: lowercase letters only ("DOORDASH*THAI #12" → doordash, thai). */
+export const descWords = (description: string): string[] =>
+  description.toLowerCase().replace(/[^a-z]+/g, ' ').trim().split(' ').filter((w) => w.length > 1);
+
+/** True when the description has every word of the keyword phrase. */
+export const hasKeyword = (description: string, keyword: string): boolean => {
+  const words = new Set(descWords(description));
+  const need = keyword.split(' ').filter(Boolean);
+  return need.length > 0 && need.every((w) => words.has(w));
+};
+
+/** What banks put before the merchant: card-purchase wording, dates, and payment-processor tags (Square, Toast, PayPal…). */
+const PREFIX = /^(?:(?:pos|debit|credit|card|check ?card|purchase|recurring|authorized|on|visa|mc|dda|ach|web|ppd|withdrawal|sq|tst|sp|pp|paypal|\d+(?:\/\d+)*)\s+)+/;
+/** First words that say how money moved rather than who got it: these keep the words after them ("zelle j smith"). */
+const GENERIC = new Set(['zelle', 'venmo', 'cash', 'app', 'online', 'mobile', 'internet', 'transfer', 'xfer', 'payment', 'pmt', 'bill', 'check', 'deposit', 'atm', 'the', 'to', 'from', 'des', 'id', 'indn', 'co']);
+const FILLER = new Set(['to', 'from', 'des', 'id', 'indn', 'co', 'the']);
+
+/**
+ * The keyword to suggest for a description: its merchant word ("SAFEWAY #1234" → "safeway", "DOORDASH*THAI" →
+ * "doordash", "SQ *BLUE BOTTLE" → "blue"). When the first word only says how money moved (Zelle, transfer…), the next
+ * words are kept so different people stay apart ("zelle smith").
+ */
+export function suggestKeyword(description: string): string {
+  const words = descWords(description.toLowerCase().replace(/[*#]/g, ' ').replace(PREFIX, ''));
+  const lead: string[] = [];
+  for (const [i, w] of words.entries()) {
+    if (GENERIC.has(w)) {
+      lead.push(w);
+      continue;
+    }
+    return [...lead.filter((x) => !FILLER.has(x)), ...words.slice(i, i + (lead.length ? 2 : 1))].join(' ');
+  }
+  return lead.filter((x) => !FILLER.has(x)).join(' ') || words.join(' ');
+}
+
+/** Words to offer as keywords for the chosen transactions: the words all of them share, in the first one's order. */
+export function keywordChoices(chosen: BankTxn[]): string[] {
+  if (!chosen.length) return [];
+  const [first, ...rest] = chosen.map((t) => descWords(t.description));
+  return [...new Set(first)].filter((w) => rest.every((ws) => ws.includes(w)));
+}
+
+/** The suggested keyword words for the chosen transactions, when they all share them; else none. */
+export function suggestedWords(chosen: BankTxn[]): string[] {
+  if (!chosen.length) return [];
+  const words = suggestKeyword(chosen[0].description).split(' ').filter(Boolean);
+  const shared = new Set(keywordChoices(chosen));
+  return words.every((w) => shared.has(w)) ? words : [];
+}
+
+/** Transactions with the keyword, other than the chosen ones. */
+export function withKeyword(keyword: string, all: BankTxn[], chosen: BankTxn[] = []): BankTxn[] {
+  const ids = new Set(chosen.map((t) => t.id));
+  return keyword ? all.filter((t) => !ids.has(t.id) && hasKeyword(t.description, keyword)) : [];
+}
+
+export type CategorySource = 'transaction' | 'keyword' | 'guess';
+
+/**
+ * A transaction's category: what you picked for it, else a keyword rule it matches (the most specific: most words,
+ * then longest), else the guess.
+ */
+export function categoryOf(t: BankTxn, choices: CategoryChoices = NO_CHOICES): { category: string; source: CategorySource; keyword?: string } {
+  const own = choices.byTxn[t.id];
+  if (own) return { category: own, source: 'transaction' };
+  let best: string | null = null;
+  for (const k of Object.keys(choices.rules)) {
+    if (!hasKeyword(t.description, k)) continue;
+    const n = k.split(' ').length;
+    if (best === null || n > best.split(' ').length || (n === best.split(' ').length && k.length > best.length)) best = k;
+  }
+  if (best !== null) return { category: choices.rules[best], source: 'keyword', keyword: best };
+  return { category: categorize(t.description), source: 'guess' };
+}
+
+/** Every category to choose from: built-ins, then yours, then Not spending. */
+export const categoryList = (choices: CategoryChoices = NO_CHOICES) => [...new Set([...CATEGORIES, ...choices.custom.filter((c) => c !== NOT_SPENDING)]), NOT_SPENDING];
+
+/**
+ * Sets (or with category null, clears back to automatic) the category of the given transactions. With a `keyword`,
+ * also saves it as a rule: every transaction with it, past and future, follows, including ones you had set one by
+ * one before (those picks in `all` are cleared so the rule shows). Clearing with a keyword removes the rule.
+ */
+export function assignCategory(choices: CategoryChoices, txns: BankTxn[], category: string | null, keyword: string | null, all: BankTxn[] = []): CategoryChoices {
+  const byTxn = { ...choices.byTxn };
+  const rules = { ...choices.rules };
+  for (const t of txns) {
+    if (category) byTxn[t.id] = category;
+    else delete byTxn[t.id];
+  }
+  if (keyword) {
+    if (category) rules[keyword] = category;
+    else delete rules[keyword];
+    for (const t of withKeyword(keyword, all, txns)) delete byTxn[t.id];
+  }
+  const custom = category && !categoryList(choices).includes(category) ? [...choices.custom, category] : choices.custom;
+  return { byTxn, rules, custom };
+}
+
+export interface Spending {
+  total: number;
+  byCategory: { category: string; amount: number; count: number }[];
+}
+
+/** Money out from `from` to `to` (inclusive) that isn't a matched bill or Not spending, grouped. */
+export function spending(txns: BankTxn[], from: string, to: string, excludeIds: Set<string>, choices: CategoryChoices = NO_CHOICES): Spending {
+  const out = txns
+    .filter((t) => t.amount < 0 && t.date >= from && t.date <= to && !excludeIds.has(t.id))
+    .map((t) => ({ t, category: categoryOf(t, choices).category }))
+    .filter((x) => x.category !== NOT_SPENDING);
+  const byCat = new Map<string, { amount: number; count: number }>();
+  for (const { t, category } of out) {
+    const cat = byCat.get(category) ?? { amount: 0, count: 0 };
+    cat.amount += -t.amount;
+    cat.count++;
+    byCat.set(category, cat);
+  }
+  const order = categoryList(choices);
+  return {
+    total: round2(out.reduce((s, x) => s - x.t.amount, 0)),
+    byCategory: [...byCat.entries()]
+      .map(([category, c]) => ({ category, amount: round2(c.amount), count: c.count }))
+      .sort((a, b) => (order.indexOf(a.category) + 1 || 99) - (order.indexOf(b.category) + 1 || 99)),
+  };
+}
+
+// ---- Running balance ----
+
+export interface BalancePoint {
+  key: string;
+  /** Balance after this row. */
+  balance: number;
+}
+
+export interface BalanceProjection {
+  start: number;
+  points: Map<string, BalancePoint>;
+  /** The lowest the balance gets, and the row that takes it there (null when nothing lowers it). */
+  low: { balance: number; key: string | null; date: string };
+  end: number;
+}
+
+/**
+ * Starting from today's checking balance, what each upcoming row does to it. Rows already reflected in the balance
+ * are skipped: paid bills, and money that has arrived (before today, or matched to a deposit). Unpaid bills from
+ * before today (overdue) come off today.
+ */
+export function projectBalance(start: number, rows: FlowRow[], today: string, arrived: (r: FlowRow) => boolean, cleared: (r: FlowRow) => boolean): BalanceProjection {
+  let balance = start;
+  const points = new Map<string, BalancePoint>();
+  let low: BalanceProjection['low'] = { balance: start, key: null, date: today };
+  const pending = rows
+    .filter((r) => (r.kind === 'bill' ? !cleared(r) : r.date >= today && !arrived(r)))
+    .map((r) => ({ r, date: r.date < today ? today : r.date }))
+    .sort((a, b) => a.date.localeCompare(b.date) || Number(a.r.kind === 'bill') - Number(b.r.kind === 'bill'));
+  for (const { r, date } of pending) {
+    balance = round2(balance + (r.kind === 'bill' ? -r.amount : r.amount));
+    points.set(r.key, { key: r.key, balance });
+    if (balance < low.balance) low = { balance, key: r.key, date };
+  }
+  return { start, points, low, end: balance };
+}

@@ -16,6 +16,7 @@ import { VsScheduled } from '../ui/PaySummary';
 import { PacingBar, PayWaterfall } from '../ui/PayCharts';
 import { href, navigate } from '../ui/route';
 import TotalsTable from '../ui/TotalsTable';
+import { DepositCheck, WithholdingDragNote } from '../ui/PayExtras';
 
 /** The next paycheck's date and amount; links to its period. Also shown on Home. */
 export function NextPaycheck() {
@@ -39,6 +40,7 @@ export function NextPaycheck() {
           {check.summary.projectedGross > 0 && <span className="muted"> · {money(check.summary.projectedGross)} projected</span>}
         </span>
       )}
+      {check && check.summary.gross > 0 && <PacingBar s={check.summary} />}
     </a>
   );
 }
@@ -89,12 +91,23 @@ export default function PayView({ period: periodParam }: { period?: string }) {
 
             {tax?.showTakeHome !== false && (
               <Fold title="Take-home" remember="pay.takeHome" summary={taxes ? `${money(taxes.net)} after ${money(taxes.totalTaxes)} taxes and ${money(taxes.totalDeductions)} deductions` : 'Not set up yet'}>
-                {taxes ? (
-                  <TaxBreakdown r={taxes} />
+                {taxes && tax ? (
+                  <>
+                    <TaxBreakdown r={taxes} />
+                    <WithholdingDragNote gross={check.summary.gross} payDate={check.payDate} tax={tax} />
+                  </>
                 ) : (
                   <p className="muted small"><a href={href({ view: 'settings' })}>Set up taxes and deductions</a> to see take-home pay.</p>
                 )}
               </Fold>
+            )}
+
+            {check.summary.projectedGross === 0 && (
+              <DepositCheck
+                period={period}
+                expected={tax?.showTakeHome !== false && taxes ? taxes.net : check.summary.gross}
+                label={tax?.showTakeHome !== false && taxes ? 'take-home estimate' : 'gross'}
+              />
             )}
 
             <PayslipCheck

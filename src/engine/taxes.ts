@@ -251,3 +251,33 @@ export function paycheckTaxes(gross: number, s: TaxSettings, opts: { year: numbe
     tablesYear,
   };
 }
+
+export interface WithholdingDrag {
+  /** Federal + California income tax this check withheld (not counting fixed extra withholding). */
+  withheld: number;
+  /** The same check's income tax at the year's projected rate. */
+  atYearRate: number;
+  /** withheld − atYearRate: positive on a big (overtime) check, negative on a small one. Evens out at tax time. */
+  extra: number;
+  /** Projected income tax rate for the year (federal + California, on income tax wages). */
+  yearRate: number;
+}
+
+/**
+ * Payroll withholds as if every check were this one, so a big overtime check is withheld at a higher bracket than the
+ * year as a whole will be taxed. This compares the check against the year's projected rate: the rate on an average
+ * check of `yearGrosses` (every paycheck paid in the year, actual and projected).
+ */
+export function withholdingDrag(gross: number, yearGrosses: number[], s: TaxSettings, year: number, periods = 24): WithholdingDrag | null {
+  const checks = yearGrosses.filter((g) => g > 0);
+  if (gross <= 0 || !checks.length) return null;
+  const fixed = s.federal.extra + s.california.extra;
+  const incomeTax = (r: TaxResult) => r.federal + r.california - fixed;
+  const avg = paycheckTaxes(checks.reduce((a, b) => a + b, 0) / checks.length, s, { year, periods });
+  if (avg.wages.incomeTax <= 0) return null;
+  const yearRate = Math.max(0, incomeTax(avg)) / avg.wages.incomeTax;
+  const r = paycheckTaxes(gross, s, { year, periods });
+  const withheld = round2(Math.max(0, incomeTax(r)));
+  const atYearRate = round2(yearRate * r.wages.incomeTax);
+  return { withheld, atYearRate, extra: round2(withheld - atYearRate), yearRate };
+}

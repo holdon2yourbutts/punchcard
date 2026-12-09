@@ -33,6 +33,16 @@ export interface Bill {
   added?: string;
   /** Paid automatically: counts as paid from its due date on, without ticking it. */
   autopay?: boolean;
+  /** Which money pays it: 'check1' (paid ~the 5th), 'check2' (~the 20th), or an Income's id. Unset = not assigned. */
+  from?: string;
+}
+
+/** Money put aside every month before it's free to spend or invest: savings, a custodial account, groceries… */
+export interface SetAside {
+  id: string;
+  name: string;
+  /** Per month. */
+  amount: number;
 }
 
 export interface Income {
@@ -52,6 +62,7 @@ export interface Budget {
   incomes: Income[];
   /** The bank posts paychecks a business day before payday. */
   paycheckDayEarly?: boolean;
+  setAsides?: SetAside[];
 }
 
 export const EMPTY_BUDGET: Budget = { bills: [], incomes: [] };
@@ -291,4 +302,71 @@ export function monthIncome(today: string, checks: CheckAmount[], budget: Budget
     other: sum(items.filter((i) => !i.paycheck)),
     bills: sum(billsDue(budget.bills, first, last).map((b) => ({ amount: b.bill.amount }))),
   };
+}
+
+// ---- Funding plan: which money pays which bills ----
+
+/** The two paychecks a month, as funding sources: the 16th–end period paid ~the 5th, and the 1st–15th paid ~the 20th. */
+export const CHECK_SOURCES = [
+  { value: 'check1', label: 'Paycheck around the 5th' },
+  { value: 'check2', label: 'Paycheck around the 20th' },
+] as const;
+
+export interface PlanLine {
+  id: string;
+  name: string;
+  /** Per month. */
+  amount: number;
+}
+
+export interface Bucket {
+  /** 'check1', 'check2', or an Income's id. */
+  source: string;
+  label: string;
+  /** What it brings in a month, at base pay (no overtime). */
+  income: number;
+  bills: PlanLine[];
+  billTotal: number;
+  /** income − billTotal; negative means its bills need other money. */
+  left: number;
+}
+
+export interface MonthPlan {
+  buckets: Bucket[];
+  /** Bills not assigned to any source (or to an income that was removed). */
+  unassigned: PlanLine[];
+  /** Both paychecks at base pay, plus other income. */
+  baseIncome: number;
+  bills: number;
+  setAsides: PlanLine[];
+  setAsideTotal: number;
+  /** baseIncome − bills − set-asides: free to spend or invest every month, without counting on overtime. */
+  free: number;
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+const total = (xs: { amount: number }[]) => r2(xs.reduce((s, x) => s + x.amount, 0));
+
+/**
+ * A steady month: each paycheck at base pay (`base.check1`, `base.check2`: take-home, or gross with take-home off) and
+ * each other income, against the bills assigned to it, all as monthly amounts (a yearly bill counts 1/12 a month).
+ */
+export function monthPlan(budget: Budget, base: { check1: number; check2: number }): MonthPlan {
+  const line = (b: Bill): PlanLine => ({ id: b.id, name: b.name, amount: r2(monthlyAmount(b.amount, b.recurrence.frequency)) });
+  const sources = [
+    ...CHECK_SOURCES.map((c) => ({ source: c.value as string, label: c.label, income: r2(base[c.value]) })),
+    ...budget.incomes.map((i) => ({ source: i.id, label: i.name || 'Income', income: r2(monthlyAmount(i.amount, i.recurrence.frequency)) })),
+  ];
+  const ids = new Set(sources.map((s) => s.source));
+  const buckets = sources.map((s): Bucket => {
+    const bills = budget.bills.filter((b) => b.from === s.source).map(line).filter((l) => l.amount > 0);
+    const billTotal = total(bills);
+    return { ...s, bills, billTotal, left: r2(s.income - billTotal) };
+  });
+  const unassigned = budget.bills.filter((b) => !b.from || !ids.has(b.from)).map(line).filter((l) => l.amount > 0);
+  const setAsides = (budget.setAsides ?? []).filter((x) => x.amount > 0).map((x) => ({ id: x.id, name: x.name, amount: r2(x.amount) }));
+  const baseIncome = total(sources.map((s) => ({ amount: s.income })));
+  const bills = r2(total(buckets.map((b) => ({ amount: b.billTotal }))) + total(unassigned));
+  const setAsideTotal = total(setAsides);
+  return { buckets, unassigned, baseIncome, bills, setAsides, setAsideTotal, free: r2(baseIncome - bills - setAsideTotal) };
 }

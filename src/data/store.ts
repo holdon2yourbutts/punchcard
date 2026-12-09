@@ -4,19 +4,24 @@
 //   users/{uid}/config/schedules   ScheduleSet: firstStart + schedules in date order
 //   users/{uid}/config/budget      Budget: bills and other income
 //   users/{uid}/days/{YYYY-MM-DD}  DayRecord: punches, entries, optional override
+//   users/{uid}/config/bank        BankPrefs: which account is checking
+//   users/{uid}/bank/snapshot      BankSnapshot: balances and transactions, written by Cloud Functions (functions/)
 import { collection, deleteField, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, type DocumentData } from 'firebase/firestore';
 import type { Payslip, Payslips } from '../engine/payslips';
 import { db } from '../firebase';
-import { isDate } from '../engine/dates';
+import { isDate, localToday } from '../engine/dates';
+import type { BankAccount, BankPrefs, BankSnapshot, BankTxn, BillLink } from '../engine/bank';
 import { sortRates, type RateChange } from '../engine/rates';
 import { CYCLE_LENGTHS, DEFAULT_CYCLE_LENGTH, resizePattern, type Schedule, type ScheduleDay, type ScheduleSet } from '../engine/schedule';
 import type { DayOverride, DayRecord, DayType, LogEntry, Punch } from '../engine/types';
 import type { PaycheckDeduction, TaxSettings } from '../engine/taxes';
-import { FREQUENCIES, type Bill, type Budget, type Frequency, type Income, type Recurrence } from '../engine/budget';
+import { FREQUENCIES, type Bill, type Budget, type Frequency, type Income, type Recurrence, type SetAside } from '../engine/budget';
 
 const userRef = (uid: string) => doc(db, 'users', uid);
 const schedulesRef = (uid: string) => doc(db, 'users', uid, 'config', 'schedules');
 const budgetRef = (uid: string) => doc(db, 'users', uid, 'config', 'budget');
+const bankPrefsRef = (uid: string) => doc(db, 'users', uid, 'config', 'bank');
+const bankSnapshotRef = (uid: string) => doc(db, 'users', uid, 'bank', 'snapshot');
 const daysCol = (uid: string) => collection(db, 'users', uid, 'days');
 const dayRef = (uid: string, date: string) => doc(db, 'users', uid, 'days', date);
 
@@ -194,6 +199,7 @@ function budgetFromDoc(d: DocumentData | undefined): Budget {
       paid: arr<unknown>(b.paid).filter(isDate),
       added: isDate(b.added) ? b.added : undefined,
       autopay: b.autopay === true,
+      from: typeof b.from === 'string' && b.from ? b.from : undefined,
     }];
   });
   const incomes = arr<DocumentData>(d?.incomes).flatMap((x, i): Income[] => {
@@ -208,7 +214,8 @@ function budgetFromDoc(d: DocumentData | undefined): Budget {
       dayEarly: x.dayEarly === true,
     }];
   });
-  return { bills, incomes, paycheckDayEarly: d?.paycheckDayEarly === true };
+  const setAsides = arr<DocumentData>(d?.setAsides).map((x, i): SetAside => ({ id: typeof x.id === 'string' ? x.id : `s${i}`, name: typeof x.name === 'string' ? x.name : '', amount: num(x.amount) }));
+  return { bills, incomes, paycheckDayEarly: d?.paycheckDayEarly === true, setAsides };
 }
 
 export function watchBudget(uid: string, onData: (b: Budget) => void, onError: (e: Error) => void) {
@@ -217,6 +224,64 @@ export function watchBudget(uid: string, onData: (b: Budget) => void, onError: (
 
 export function saveBudget(uid: string, budget: Budget): Promise<void> {
   return setDoc(budgetRef(uid), { ...budget, updatedAt: serverTimestamp() });
+}
+
+// ---- Bank (SimpleFIN) ----
+
+const str = (v: unknown) => (typeof v === 'string' ? v : '');
+
+function bankFromDoc(d: DocumentData | undefined): BankSnapshot | null {
+  if (!d) return null;
+  const accounts = arr<DocumentData>(d.accounts).map((a): BankAccount => ({
+    id: str(a.id),
+    name: str(a.name),
+    institution: str(a.institution),
+    currency: str(a.currency) || 'USD',
+    balance: num(a.balance),
+    available: typeof a.available === 'number' ? a.available : null,
+    balanceDate: num(a.balanceDate),
+  }));
+  const transactions = arr<DocumentData>(d.transactions).map((t): BankTxn => ({
+    id: str(t.id),
+    account: str(t.account),
+    // Epoch seconds → the date on this device's calendar.
+    date: localToday(new Date(num(t.posted) * 1000)),
+    amount: num(t.amount),
+    description: str(t.description),
+    pending: t.pending === true,
+  }));
+  return { syncedAt: num(d.syncedAt), accounts, transactions, errors: arr<unknown>(d.errors).filter((e): e is string => typeof e === 'string'), revoked: d.revoked === true };
+}
+
+export function watchBank(uid: string, onData: (b: BankSnapshot | null) => void, onError: (e: Error) => void) {
+  return onSnapshot(bankSnapshotRef(uid), (snap) => onData(bankFromDoc(snap.data())), onError);
+}
+
+export function watchBankPrefs(uid: string, onData: (p: BankPrefs) => void, onError: (e: Error) => void) {
+  const strMap = (v: unknown): Record<string, string> =>
+    v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string' && !!e[1])) : {};
+  return onSnapshot(
+    bankPrefsRef(uid),
+    (snap) => {
+      const d = snap.data();
+      onData({
+        checkingAccount: str(d?.checkingAccount) || null,
+        byTxn: strMap(d?.byTxn),
+        rules: strMap(d?.rules),
+        custom: arr<unknown>(d?.custom).filter((c): c is string => typeof c === 'string' && !!c),
+        billLinks: Object.fromEntries(
+          Object.entries((d?.billLinks ?? {}) as Record<string, DocumentData>).filter(
+            (e): e is [string, BillLink] => typeof e[1]?.bill === 'string' && isDate(e[1]?.due),
+          ).map(([id, l]) => [id, { bill: l.bill, due: l.due }]),
+        ),
+      });
+    },
+    onError,
+  );
+}
+
+export function saveBankPrefs(uid: string, prefs: BankPrefs): Promise<void> {
+  return setDoc(bankPrefsRef(uid), { ...prefs, updatedAt: serverTimestamp() });
 }
 
 // ---- Offline-aware writes ----

@@ -1,0 +1,132 @@
+import { useState } from 'react';
+import { connectBank, disconnectBank, syncBank } from '../data/bankApi';
+import { useUserData } from '../data/userData';
+import { money } from '../ui/format';
+import Fold from '../ui/Fold';
+import { href } from '../ui/route';
+
+const when = (ms: number) =>
+  new Date(ms).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+/**
+ * Connect a bank through SimpleFIN Bridge: paste a setup token, and the server (Cloud Functions) trades it for a
+ * private access link that never comes back to the device. Balances and transactions refresh every morning.
+ */
+export default function BankSettingsView() {
+  const { bank, bankPrefs, saveBankPrefs } = useUserData();
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState<'' | 'connect' | 'sync' | 'disconnect'>('');
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  const run = async (kind: typeof busy, work: () => Promise<string>) => {
+    setBusy(kind);
+    setMessage('');
+    setError('');
+    try {
+      setMessage(await work());
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const connect = () =>
+    run('connect', async () => {
+      await connectBank(token);
+      setToken('');
+      return 'Connected.';
+    });
+  const refresh = () =>
+    run('sync', async () => {
+      const r = await syncBank();
+      return r.skipped && r.nextAt ? `Refreshed under an hour ago. SimpleFIN allows about one refresh an hour; try after ${when(r.nextAt)}.` : 'Refreshed.';
+    });
+  const disconnect = () => {
+    if (!confirm('Disconnect your bank? Punchcard forgets the access link and the downloaded balances and transactions.')) return;
+    run('disconnect', async () => {
+      await disconnectBank();
+      if (bankPrefs.checkingAccount) await saveBankPrefs({ ...bankPrefs, checkingAccount: null });
+      return 'Disconnected. Also remove Punchcard from the apps list at bridge.simplefin.org.';
+    });
+  };
+
+  const checking = bank?.accounts.find((a) => a.id === bankPrefs.checkingAccount);
+  const summary = !bank
+    ? 'Not connected'
+    : bank.revoked
+      ? 'Needs reconnecting'
+      : `${bank.accounts.length} account${bank.accounts.length === 1 ? '' : 's'}${checking ? ` · checking ${money(checking.balance)}` : ''}`;
+
+  return (
+    <Fold card title="Bank connection" summary={summary}>
+      {!bank ? (
+        <>
+          <p className="muted small">
+            See your real balance on Coming up, have bills tick themselves off when they clear, confirm paychecks landed, and see what you spend
+            outside bills. Read-only: nothing can move money.
+          </p>
+          <ol className="small steps">
+            <li>
+              At <a href="https://bridge.simplefin.org" target="_blank" rel="noreferrer">bridge.simplefin.org</a>, connect your bank, then make a{' '}
+              <strong>setup token</strong> for a new app.
+            </li>
+            <li>Paste the token here and connect. It works once.</li>
+          </ol>
+          <label>
+            Setup token
+            <textarea className="token" rows={3} value={token} onChange={(e) => setToken(e.target.value)} placeholder="aHR0cHM6Ly9i…" spellCheck={false} autoComplete="off" />
+          </label>
+          <div className="row-buttons">
+            <button onClick={connect} disabled={!token.trim() || !!busy}>{busy === 'connect' ? 'Connecting…' : 'Connect'}</button>
+          </div>
+          <p className="muted small">
+            Punchcard's server trades the token for a private access link and keeps it there; it never comes back to this device.
+          </p>
+        </>
+      ) : (
+        <>
+          {bank.errors.map((e) => <p className="warn" key={e}>{e}</p>)}
+          <table className="accounts">
+            <thead><tr><th>Account</th><th className="num">Balance</th><th>Checking</th></tr></thead>
+            <tbody>
+              {bank.accounts.map((a) => (
+                <tr key={a.id}>
+                  <td>
+                    {a.name}
+                    {a.institution && <span className="muted small"> · {a.institution}</span>}
+                  </td>
+                  <td className="num">
+                    {money(a.balance)}
+                    {a.available !== null && a.available !== a.balance && <div className="muted small">{money(a.available)} available</div>}
+                  </td>
+                  <td>
+                    <input
+                      type="radio"
+                      name="checking"
+                      checked={bankPrefs.checkingAccount === a.id}
+                      onChange={() => saveBankPrefs({ ...bankPrefs, checkingAccount: a.id }).catch(() => setError("Couldn't save. Check your connection and try again."))}
+                      aria-label={`Use ${a.name} as checking`}
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!checking && bank.accounts.length > 0 && <p className="muted small">Pick your checking account to see its balance on Coming up.</p>}
+          <p className="muted small">
+            Updated {bank.syncedAt ? when(bank.syncedAt) : 'never'} · refreshes every morning · last 60 days of transactions
+          </p>
+          <p className="small"><a href={href({ view: 'transactions' })}>See transactions and set categories</a></p>
+          <div className="row-buttons">
+            <button className="ghost" onClick={refresh} disabled={!!busy}>{busy === 'sync' ? 'Refreshing…' : 'Refresh now'}</button>
+            <button className="ghost" onClick={disconnect} disabled={!!busy}>{busy === 'disconnect' ? 'Disconnecting…' : 'Disconnect'}</button>
+          </div>
+        </>
+      )}
+      {error && <p className="warn">{error}</p>}
+      {message && <p className="status saved">✓ {message}</p>}
+    </Fold>
+  );
+}

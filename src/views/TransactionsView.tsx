@@ -1,0 +1,267 @@
+import { useState } from 'react';
+import { assignCategory, categoryList, categoryOf, keywordChoices, nearestDue, NOT_SPENDING, suggestedWords, withKeyword, type BankTxn, type BillLink, type CategorySource } from '../engine/bank';
+import { useUserData } from '../data/userData';
+import { fmtDate, money } from '../ui/format';
+import { href, navigate } from '../ui/route';
+
+const ALL = '';
+const NEW = '__new__';
+const AUTO = '__auto__';
+const UNLINK = '__unlink__';
+/** Filter value for charges linked to bills. */
+const BILLS = 'Bills';
+const BILL = 'bill:';
+/** Picking a category (not linking a bill): keywords apply. */
+const categoryMode = (pick: string) => pick !== UNLINK && !pick.startsWith(BILL);
+
+/**
+ * Bank transactions (the last 60 days from SimpleFIN), filterable by category. Tap transactions to select them, then
+ * pick a category, optionally with keywords from their descriptions so every transaction with those words (past and
+ * future) follows, or link them to a bill so the bill shows what was actually paid.
+ */
+export default function TransactionsView({ category }: { category?: string }) {
+  const { bank, bankPrefs, saveBankPrefs, budget } = useUserData();
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [search, setSearch] = useState('');
+  const [pick, setPick] = useState('');
+  /** Keyword words picked for the selection; null = the suggestion. */
+  const [picked, setPicked] = useState<string[] | null>(null);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  if (!bank) {
+    return (
+      <section className="card">
+        <a className="back-link" href={href({ view: 'home' })}>‹ Home</a>
+        <h2>Transactions</h2>
+        <p className="muted">
+          Connect your bank in <a href={href({ view: 'settings' })}>Settings → Bank connection</a> to see transactions here.
+        </p>
+      </section>
+    );
+  }
+
+  const accountName = new Map(bank.accounts.map((a) => [a.id, a.name]));
+  const categories = categoryList(bankPrefs);
+  const q = search.trim().toLowerCase();
+  const links = bankPrefs.billLinks;
+  const billName = new Map(budget.bills.map((b) => [b.id, b.name || 'Unnamed bill']));
+  const shown = bank.transactions
+    .map((t) => ({ t, ...categoryOf(t, bankPrefs), link: links[t.id] as BillLink | undefined }))
+    .filter((x) => (category === BILLS ? !!x.link : category ? x.category === category && !x.link : true) && (!q || x.t.description.toLowerCase().includes(q)));
+  const pickedBill = pick.startsWith(BILL) ? budget.bills.find((b) => b.id === pick.slice(BILL.length)) : undefined;
+  const billDues = pickedBill ? [...new Set(bank.transactions.filter((t) => selected.has(t.id)).map((t) => nearestDue(pickedBill, t.date)))] : [];
+  const anyLinked = [...selected].some((id) => links[id]);
+  const chosen = bank.transactions.filter((t) => selected.has(t.id));
+  const wordOptions = keywordChoices(chosen);
+  // Default: the keyword rule the first one already follows, else the suggested merchant word.
+  const firstRule = chosen.length ? categoryOf(chosen[0], bankPrefs).keyword : undefined;
+  const defaultWords = firstRule && firstRule.split(' ').every((w) => wordOptions.includes(w)) ? firstRule.split(' ') : suggestedWords(chosen);
+  const words = (picked ?? defaultWords).filter((w) => wordOptions.includes(w));
+  /** The keyword phrase, in description order: "" = only the selected transactions. */
+  const keyword = categoryMode(pick) ? wordOptions.filter((w) => words.includes(w)).join(' ') : '';
+  const matching = withKeyword(keyword, bank.transactions, chosen);
+  /** Rows that change too, tinted. */
+  const tinted = new Set(matching.map((t) => t.id));
+  const toggleWord = (w: string) => setPicked(words.includes(w) ? words.filter((x) => x !== w) : [...words, w]);
+  const out = shown.filter((x) => x.t.amount < 0).reduce((s, x) => s - x.t.amount, 0);
+
+  const toggle = (id: string) => {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelected(next);
+    setPicked(null);
+    setMessage('');
+  };
+
+  const saveLinks = async (billLinks: Record<string, BillLink>, done: string) => {
+    setError('');
+    try {
+      await saveBankPrefs({ ...bankPrefs, billLinks });
+      setMessage(done);
+      setSelected(new Set());
+      setPicked(null);
+      setPick('');
+    } catch (e) {
+      console.error(e);
+      setError("Couldn't save. Check your connection and try again.");
+    }
+  };
+
+  const apply = async () => {
+    const n = `${chosen.length} charge${chosen.length === 1 ? '' : 's'}`;
+    if (pick === UNLINK) {
+      const next = { ...links };
+      for (const t of chosen) delete next[t.id];
+      return saveLinks(next, `${n} unlinked from ${chosen.length === 1 ? 'its bill' : 'their bills'}.`);
+    }
+    if (pickedBill) {
+      const next = { ...links };
+      for (const t of chosen) {
+        const due = nearestDue(pickedBill, t.date);
+        if (!due) {
+          setError(`${pickedBill.name} has no due date within six weeks of ${fmtDate(t.date)}. Check its dates in Bills & Income.`);
+          return;
+        }
+        next[t.id] = { bill: pickedBill.id, due };
+      }
+      return saveLinks(next, `${n} linked to ${pickedBill.name}. Coming up now shows what was actually paid.`);
+    }
+    let target: string | null = pick;
+    if (pick === NEW) {
+      target = prompt('New category name')?.trim() ?? '';
+      if (!target) return;
+    }
+    if (pick === AUTO) target = null;
+    if (target === null && !confirm(keyword ? `Go back to automatic categories for these transactions, and remove the "${keyword}" rule?` : 'Go back to automatic categories for these transactions?')) return;
+    setError('');
+    try {
+      await saveBankPrefs({ ...bankPrefs, ...assignCategory(bankPrefs, chosen, target, keyword || null, bank.transactions) });
+      const count = chosen.length + matching.length;
+      setMessage(`${count} transaction${count === 1 ? '' : 's'} ${target ? `set to ${target}` : 'back to automatic'}${keyword ? (target ? `, and future ones with "${keyword}"` : `; the "${keyword}" rule is removed`) : ''}.`);
+      setSelected(new Set());
+      setPicked(null);
+      setPick('');
+    } catch (e) {
+      console.error(e);
+      setError("Couldn't save. Check your connection and try again.");
+    }
+  };
+
+  // Group by date, newest first (transactions arrive sorted).
+  const days: { date: string; items: typeof shown }[] = [];
+  for (const x of shown) {
+    const last = days.at(-1);
+    if (last && last.date === x.t.date) last.items.push(x);
+    else days.push({ date: x.t.date, items: [x] });
+  }
+
+  return (
+    <>
+      <section className="card">
+        <a className="back-link" href={href({ view: 'home' })}>‹ Home</a>
+        <h2>Transactions</h2>
+        <div className="row">
+          <label>
+            Category
+            <select value={category ?? ALL} onChange={(e) => navigate({ view: 'transactions', category: e.target.value || undefined })}>
+              <option value={ALL}>All</option>
+              {categories.map((c) => <option key={c} value={c}>{c}</option>)}
+              <option value={BILLS}>Linked to bills</option>
+            </select>
+          </label>
+          <label>
+            Search
+            <input type="search" value={search} placeholder="e.g. Safeway" onChange={(e) => setSearch(e.target.value)} />
+          </label>
+        </div>
+        <p className="muted small">
+          {shown.length} transaction{shown.length === 1 ? '' : 's'}
+          {out > 0 && ` · ${money(out)} out`} · last 60 days. Tap transactions to select them, then set a category or the bill they pay.
+        </p>
+        {message && <p className="status saved">✓ {message}</p>}
+        {error && <p className="warn">{error}</p>}
+        {!shown.length && <p className="muted">No transactions{category ? ` in ${category}` : ''}{q ? ` matching "${search}"` : ''}.</p>}
+
+        {days.map((d) => (
+          <div key={d.date}>
+            <h3 className="txn-date">{fmtDate(d.date)}</h3>
+            <ul className="txnlist">
+              {d.items.map(({ t, category: c, source, keyword: k, link }) => (
+                <TxnRow key={t.id} t={t} category={c} source={source} keyword={k} bill={link ? `${billName.get(link.bill) ?? 'Removed bill'} · due ${fmtDate(link.due)}` : undefined} account={accountName.get(t.account) ?? ''} checked={selected.has(t.id)} similar={tinted.has(t.id)} onToggle={() => toggle(t.id)} />
+              ))}
+            </ul>
+          </div>
+        ))}
+      </section>
+
+      {selected.size > 0 && (
+        <div className="txn-actions" role="region" aria-label="Set category">
+          <div className="txn-actions-inner">
+            <strong>{selected.size} selected</strong>
+            <select value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Category or bill">
+              <option value="" disabled>Category or bill…</option>
+              <optgroup label="Category">
+                {categories.map((c) => <option key={c} value={c}>{c === NOT_SPENDING ? `${c} (transfer, card payment)` : c}</option>)}
+                <option value={NEW}>New category…</option>
+                <option value={AUTO}>Automatic (clear my choice)</option>
+              </optgroup>
+              {(budget.bills.length > 0 || anyLinked) && (
+                <optgroup label="Pays a bill">
+                  {budget.bills.map((b) => <option key={b.id} value={BILL + b.id}>{b.name || 'Unnamed bill'}</option>)}
+                  {anyLinked && <option value={UNLINK}>Unlink from bill</option>}
+                </optgroup>
+              )}
+            </select>
+            {pickedBill ? (
+              <p className="muted small">
+                {billDues.includes(null)
+                  ? `${pickedBill.name} has no due date near ${chosen.length === 1 ? 'this charge' : 'some of these'}.`
+                  : `Pays ${pickedBill.name} due ${billDues.map((d) => fmtDate(d!)).join(', ')}${chosen.length > 1 && billDues.length === 1 ? ' (added together)' : ''}.`}
+              </p>
+            ) : categoryMode(pick) && (
+              <div className="keywords">
+                <span className="muted small">
+                  {wordOptions.length ? 'Also every transaction with:' : 'These have no words in common, so only they change.'}
+                </span>
+                {wordOptions.length > 0 && (
+                  <div className="chips">
+                    {wordOptions.map((w) => (
+                      <button key={w} type="button" className={`chip${words.includes(w) ? ' on' : ''}`} aria-pressed={words.includes(w)} onClick={() => toggleWord(w)}>
+                        {w}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {wordOptions.length > 0 && (
+                  <span className="muted small">
+                    {keyword
+                      ? `"${keyword}": ${matching.length} more transaction${matching.length === 1 ? '' : 's'} now, and future ones.`
+                      : 'No words picked: only the selected transactions change.'}
+                  </span>
+                )}
+              </div>
+            )}
+            <div className="row-buttons">
+              <button onClick={apply} disabled={!pick}>Apply</button>
+              <button className="ghost" onClick={() => setSelected(new Set())}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function TxnRow({ t, category, source, keyword, bill, account, checked, similar, onToggle }: {
+  keyword?: string;
+  /** Will change along with the selection. */
+  similar: boolean;
+  t: BankTxn;
+  /** The bill it pays, when linked. */
+  bill?: string;
+  category: string;
+  source: CategorySource;
+  account: string;
+  checked: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <li className={checked ? 'selected' : similar ? 'similar' : ''}>
+      <label className="txn">
+        <input type="checkbox" checked={checked} onChange={onToggle} />
+        <span className="flow-main">
+          <span className="flow-label">{t.description}</span>
+          <span className="muted small">
+            {bill ? <>Pays <strong className="linked-bill">{bill}</strong></> : category}
+            {!bill && (source === 'guess' ? ' (guess)' : source === 'keyword' ? ` ("${keyword}")` : '')}
+            {account && ` · ${account}`}
+            {t.pending && ' · pending'}
+          </span>
+        </span>
+        <span className={`flow-amount${t.amount > 0 ? ' up' : ''}`}>{t.amount > 0 ? '+' : '−'}{money(Math.abs(t.amount))}</span>
+      </label>
+    </li>
+  );
+}

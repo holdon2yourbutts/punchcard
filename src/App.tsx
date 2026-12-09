@@ -14,6 +14,8 @@ import YearView from './views/YearView';
 import SettingsView from './views/SettingsView';
 import TaxSettingsView from './views/TaxSettingsView';
 import PaycheckSettingsView from './views/PaycheckSettingsView';
+import BankSettingsView from './views/BankSettingsView';
+import TransactionsView from './views/TransactionsView';
 import './App.css';
 
 export default function App() {
@@ -38,6 +40,7 @@ const PAGES: { view: Route['view']; label: string }[] = [
   { view: 'pay', label: 'Pay' },
   { view: 'day', label: 'Day' },
   { view: 'bills', label: 'Bills & Income' },
+  { view: 'transactions', label: 'Transactions' },
   { view: 'schedules', label: 'Schedules' },
   { view: 'year', label: 'Year' },
   { view: 'settings', label: 'Settings' },
@@ -48,8 +51,9 @@ function Screen({ route }: { route: Route }) {
     case 'day': return <DayView key={route.date ?? 'today'} date={route.date} />;
     case 'schedules': return <SchedulesView />;
     case 'year': return <YearView year={route.year} />;
-    case 'settings': return <><SettingsView /><PaycheckSettingsView /><TaxSettingsView /></>;
+    case 'settings': return <><SettingsView /><PaycheckSettingsView /><BankSettingsView /><TaxSettingsView /></>;
     case 'bills': return <BillsView />;
+    case 'transactions': return <TransactionsView key={route.category ?? 'all'} category={route.category} />;
     case 'pay': return <PayView period={route.period} />;
     default: return <HomeView />;
   }

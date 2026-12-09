@@ -1,7 +1,7 @@
 rules_version = '2';
 
 // Each user can read and write only their own data under users/{uid} (their profile doc and every subcollection).
-// Everything else is denied.
+// Everything else is denied, including bankSecrets/{uid} (SimpleFIN access links), which only Cloud Functions read.
 service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{userId}/{document=**} {

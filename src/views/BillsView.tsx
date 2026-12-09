@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { FREQUENCIES, monthlyAmount, nextOccurrence, type Bill, type Budget, type Frequency, type Income, type Recurrence, type DateShift } from '../engine/budget';
+import { CHECK_SOURCES, FREQUENCIES, monthlyAmount, nextOccurrence, type Bill, type Budget, type Frequency, type Income, type Recurrence, type DateShift, type SetAside } from '../engine/budget';
 import { isDate } from '../engine/dates';
 import { trackWrite } from '../data/store';
 import { useUserData } from '../data/userData';
 import { fmtDate, money } from '../ui/format';
 import Fold from '../ui/Fold';
+import { recentActuals } from '../engine/bank';
 
 const newId = () => (crypto.randomUUID?.() ?? String(Date.now() + Math.random())).slice(0, 8);
 const n = (v: string) => (v === '' ? 0 : Number(v));
@@ -16,8 +17,9 @@ const n = (v: string) => (v === '' ? 0 : Number(v));
 const rec = (r: Recurrence) => ({ frequency: r.frequency, start: r.start, end: r.end ?? null, monthDay: r.monthDay ?? null });
 const shape = (b: Budget) =>
   JSON.stringify({
-    bills: b.bills.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), added: x.added ?? null, autopay: !!x.autopay })),
+    bills: b.bills.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), added: x.added ?? null, autopay: !!x.autopay, from: x.from ?? null })),
     incomes: b.incomes.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), earlyOnHolidays: x.earlyOnHolidays, dayEarly: !!x.dayEarly })),
+    setAsides: (b.setAsides ?? []).map((x) => ({ id: x.id, name: x.name, amount: x.amount })),
   });
 
 /** Name, amount, how often, first date, end date: shared by bills and income. */
@@ -59,8 +61,30 @@ function RecurrenceFields({ name, amount, recurrence, firstLabel, monthDays = fa
   );
 }
 
+/** What the bill actually came to lately (charges that cleared or that you linked), with its average to use as the estimate. */
+function Actuals({ bill, onUse }: { bill: Bill; onUse: (amount: number) => void }) {
+  const { bank, bankPrefs, env } = useUserData();
+  if (!bank) return null;
+  const actuals = recentActuals(bill, bank.transactions, bankPrefs.billLinks, env.today);
+  if (!actuals.length) {
+    return <p className="muted small">No charges found for it in the last 60 days. Link one from Transactions.</p>;
+  }
+  const avg = Math.round((actuals.reduce((s, a) => s + a.paid, 0) / actuals.length) * 100) / 100;
+  return (
+    <p className="muted small">
+      Actual: {actuals.map((a) => `${money(a.paid)} (${fmtDate(a.due)})`).join(' · ')}
+      {Math.abs(avg - bill.amount) >= 0.01 && (
+        <>
+          {' · '}
+          <button className="code-link" onClick={() => onUse(avg)}>Use {actuals.length > 1 ? 'the average, ' : ''}{money(avg)}</button>
+        </>
+      )}
+    </p>
+  );
+}
+
 export default function BillsView() {
-  const { budget, saveBudget, env } = useUserData();
+  const { budget, saveBudget, env, bank } = useUserData();
   const [draft, setDraft] = useState<Budget>(budget);
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
@@ -70,9 +94,13 @@ export default function BillsView() {
   const dirty = shape(draft) !== shape(budget);
   const failed = message.startsWith("Couldn't");
   const invalid =
-    draft.bills.some((b) => !b.name.trim() || !isDate(b.recurrence.start)) || draft.incomes.some((i) => !i.name.trim() || !isDate(i.recurrence.start));
+    draft.bills.some((b) => !b.name.trim() || !isDate(b.recurrence.start)) ||
+    draft.incomes.some((i) => !i.name.trim() || !isDate(i.recurrence.start)) ||
+    (draft.setAsides ?? []).some((x) => !x.name.trim());
 
   const setBill = (id: string, patch: Partial<Bill>) => setDraft({ ...draft, bills: draft.bills.map((b) => (b.id === id ? { ...b, ...patch } : b)) });
+  const setAsides = draft.setAsides ?? [];
+  const setSetAside = (id: string, patch: Partial<SetAside>) => setDraft({ ...draft, setAsides: setAsides.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
   const setIncome = (id: string, patch: Partial<Income>) => setDraft({ ...draft, incomes: draft.incomes.map((i) => (i.id === id ? { ...i, ...patch } : i)) });
   const blank = (): Recurrence => ({ frequency: 'monthly', start: today, end: null });
 
@@ -124,10 +152,21 @@ export default function BillsView() {
             <div className="row item-fields">
               <RecurrenceFields name={b.name} amount={b.amount} recurrence={b.recurrence} firstLabel="First due" onChange={(p) => setBill(b.id, p)} />
             </div>
+            <div className="row item-fields">
+              <label>
+                Paid from
+                <select value={b.from ?? ''} onChange={(e) => setBill(b.id, { from: e.target.value || undefined })}>
+                  <option value="">Not assigned</option>
+                  {CHECK_SOURCES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+                  {draft.incomes.map((i) => <option key={i.id} value={i.id}>{i.name || 'New income'}</option>)}
+                </select>
+              </label>
+            </div>
             <label className="check">
               <input type="checkbox" checked={!!b.autopay} onChange={(e) => setBill(b.id, { autopay: e.target.checked })} />
               Autopay (counts as paid on its due date)
             </label>
+            {bank && !bank.revoked && <Actuals bill={b} onUse={(amount) => setBill(b.id, { amount })} />}
             <div className="item-foot">
               <span className="muted small">{nextLabel(b.recurrence)}</span>
               <button className="ghost" onClick={() => setDraft({ ...draft, bills: draft.bills.filter((x) => x.id !== b.id) })}>Remove</button>
@@ -163,8 +202,23 @@ export default function BillsView() {
         <button className="ghost" onClick={addIncome}>+ Add income</button>
       </Fold>
 
+      <Fold card title="Set-asides" summary={`${plural(setAsides.length, 'set-aside')} · ${money(setAsides.reduce((s, x) => s + x.amount, 0))} a month`}>
+        <p className="muted small">
+          Money you put aside every month before the rest is free: savings, a custodial account, groceries. Home's plan subtracts these
+          after bills to show what's left to spend or invest.
+        </p>
+        {setAsides.map((x) => (
+          <div className="row item-fields" key={x.id}>
+            <label>Name<input value={x.name} placeholder="e.g. Custodial account" onChange={(e) => setSetAside(x.id, { name: e.target.value })} /></label>
+            <label>Per month<input type="number" inputMode="decimal" min="0" step="0.01" value={x.amount || ''} placeholder="0.00" onChange={(e) => setSetAside(x.id, { amount: n(e.target.value) })} /></label>
+            <button className="ghost" onClick={() => setDraft({ ...draft, setAsides: setAsides.filter((s) => s.id !== x.id) })} aria-label={`Remove ${x.name || 'set-aside'}`}>✕</button>
+          </div>
+        ))}
+        <button className="ghost" onClick={() => setDraft({ ...draft, setAsides: [...setAsides, { id: newId(), name: '', amount: 0 }] })}>+ Add set-aside</button>
+      </Fold>
+
       <section className="card">
-        {invalid && <p className="warn">Every bill and income needs a name and a date.</p>}
+        {invalid && <p className="warn">Every bill and income needs a name and a date, and every set-aside a name.</p>}
         <div className="row-buttons">
           <button onClick={save} disabled={!dirty || invalid || saving}>{saving ? 'Saving…' : 'Save'}</button>
           {dirty && !saving && <button className="ghost" onClick={() => setDraft(budget)}>Undo changes</button>}

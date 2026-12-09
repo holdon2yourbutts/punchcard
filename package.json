@@ -9,7 +9,8 @@
     "lint": "oxlint",
     "test": "vitest run",
     "preview": "vite preview",
-    "deploy": "npm test && npm run build && npx firebase-tools deploy --only hosting,firestore:rules"
+    "deploy": "npm test && npm run build && npx firebase-tools deploy --only hosting,firestore:rules",
+    "deploy:functions": "npm install --prefix functions && npx firebase-tools deploy --only functions"
   },
   "dependencies": {
     "firebase": "^13.4.0",

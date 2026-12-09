@@ -1,4 +1,4 @@
-// Tiny hash router: #/ (home), #/pay/2026-12-01, #/bills, #/day/2026-12-05, #/schedules, #/year/2026, #/settings.
+// Tiny hash router: #/ (home), #/pay/2026-12-01, #/bills, #/transactions/Groceries, #/day/2026-12-05, #/schedules, #/year/2026, #/settings.
 // Hash URLs work with the PWA's static hosting and keep the back button and bookmarks working.
 import { useSyncExternalStore } from 'react';
 import { isDate } from '../engine/dates';
@@ -6,11 +6,20 @@ import { isDate } from '../engine/dates';
 export type Route =
   | { view: 'home' }
   | { view: 'bills' }
+  | { view: 'transactions'; category?: string }
   | { view: 'pay'; period?: string }
   | { view: 'day'; date?: string }
   | { view: 'schedules' }
   | { view: 'year'; year?: number }
   | { view: 'settings' };
+
+const safeDecode = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return undefined;
+  }
+};
 
 export function parseRoute(hash: string): Route {
   const [view, arg] = hash.replace(/^#\/?/, '').split('/');
@@ -20,6 +29,7 @@ export function parseRoute(hash: string): Route {
     case 'year': return { view: 'year', year: /^\d{4}$/.test(arg ?? '') ? Number(arg) : undefined };
     case 'settings': return { view: 'settings' };
     case 'bills': return { view: 'bills' };
+    case 'transactions': return { view: 'transactions', category: arg ? safeDecode(arg) : undefined };
     case 'pay': return { view: 'pay', period: isDate(arg) ? arg : undefined };
     default: return { view: 'home' };
   }
@@ -31,6 +41,7 @@ export function href(r: Route): string {
     case 'day': return r.date ? `#/day/${r.date}` : '#/day';
     case 'year': return r.year ? `#/year/${r.year}` : '#/year';
     case 'home': return '#/';
+    case 'transactions': return r.category ? `#/transactions/${encodeURIComponent(r.category)}` : '#/transactions';
     default: return `#/${r.view}`;
   }
 }

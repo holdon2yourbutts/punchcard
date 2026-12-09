@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arrivalDate, billsDue, paycheckArrival, cashFlow, cashFlowMonth, EMPTY_BUDGET, monthIncome, incomeDue, monthlyAmount, nextOccurrence, occurrences, setPaid, type Bill, type Income, type Recurrence } from './budget';
+import { arrivalDate, billsDue, paycheckArrival, cashFlow, cashFlowMonth, EMPTY_BUDGET, monthIncome, monthPlan, incomeDue, monthlyAmount, nextOccurrence, occurrences, setPaid, type Bill, type Income, type Recurrence } from './budget';
 
 const rec = (frequency: Recurrence['frequency'], start: string, end: string | null = null): Recurrence => ({ frequency, start, end });
 const dates = (r: Recurrence, from: string, to: string, early = false) => occurrences(r, from, to, early).map((o) => o.date);
@@ -160,5 +160,30 @@ describe('autopay', () => {
   it('a bill ticked paid by hand stays a hand tick', () => {
     expect(billsDue([{ ...car, paid: ['2026-12-05'] }], '2026-12-01', '2026-12-31', '2026-12-08')[0]).toMatchObject({ paid: true });
     expect(billsDue([{ ...car, paid: ['2026-12-05'] }], '2026-12-01', '2026-12-31', '2026-12-08')[0].auto).toBeUndefined();
+  });
+});
+
+describe('monthPlan', () => {
+  const rec = (frequency: Recurrence['frequency'] = 'monthly'): Recurrence => ({ frequency, start: '2026-01-01', end: null });
+  const bill = (id: string, amount: number, from?: string, frequency?: Recurrence['frequency']) => ({ id, name: id, amount, recurrence: rec(frequency), paid: [], from });
+  it('lines bills up against the money assigned to pay them', () => {
+    const p = monthPlan(
+      {
+        bills: [bill('rent', 1850, 'check1'), bill('car', 400, 'check2'), bill('insurance', 1200, 'va', 'yearly'), bill('phone', 80), bill('gym', 30, 'gone')],
+        incomes: [{ id: 'va', name: 'VA', amount: 2000, recurrence: rec(), earlyOnHolidays: true }],
+        setAsides: [{ id: 's', name: 'Custodial', amount: 200 }, { id: 'z', name: 'Empty', amount: 0 }],
+      },
+      { check1: 2400, check2: 2500 },
+    );
+    expect(p.buckets.map((b) => [b.source, b.income, b.billTotal, b.left])).toEqual([
+      ['check1', 2400, 1850, 550],
+      ['check2', 2500, 400, 2100],
+      ['va', 2000, 100, 1900],
+    ]);
+    expect(p.unassigned.map((l) => l.name)).toEqual(['phone', 'gym']);
+    expect(p.baseIncome).toBe(6900);
+    expect(p.bills).toBe(2460);
+    expect(p.setAsideTotal).toBe(200);
+    expect(p.free).toBe(4240);
   });
 });
