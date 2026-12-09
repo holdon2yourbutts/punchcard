@@ -3,6 +3,8 @@ import { assignCategory, categoryList, categoryOf, keywordChoices, nearestDue, N
 import { useUserData } from '../data/userData';
 import { fmtDate, money } from '../ui/format';
 import { href, navigate } from '../ui/route';
+import ClaudeCategorize from '../ui/ClaudeCategorize';
+import AutoSortedNote from '../ui/AutoSortedNote';
 
 const ALL = '';
 const NEW = '__new__';
@@ -162,6 +164,18 @@ export default function TransactionsView({ category }: { category?: string }) {
           {shown.length} transaction{shown.length === 1 ? '' : 's'}
           {out > 0 && ` · ${money(out)} out`} · last 60 days. Tap transactions to select them, then set a category or the bill they pay.
         </p>
+        {bankPrefs.autoSorted && bankPrefs.autoSorted.items.length > 0 && (
+          <AutoSortedNote
+            sorted={bankPrefs.autoSorted}
+            onUndo={(keyword) => {
+              const items = bankPrefs.autoSorted!.items.filter((x) => x.keyword !== keyword);
+              saveBankPrefs({ ...bankPrefs, ...assignCategory(bankPrefs, [], null, keyword, bank.transactions), autoSorted: items.length ? { ...bankPrefs.autoSorted!, items } : null })
+                .then(() => setMessage(`Undid "${keyword}". Those transactions are back on the automatic guess.`), () => setError("Couldn't save. Check your connection and try again."));
+            }}
+            onDismiss={() => saveBankPrefs({ ...bankPrefs, autoSorted: null }).catch(() => setError("Couldn't save. Check your connection and try again."))}
+          />
+        )}
+        <ClaudeCategorize txns={bank.transactions} onDone={(m) => { setError(''); setMessage(m); }} />
         {message && <p className="status saved">✓ {message}</p>}
         {error && <p className="warn">{error}</p>}
         {!shown.length && <p className="muted">No transactions{category ? ` in ${category}` : ''}{q ? ` matching "${search}"` : ''}.</p>}

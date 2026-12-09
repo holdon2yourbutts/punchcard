@@ -102,6 +102,6 @@ export function useMoney() {
     today, y, m, monthName, takeHome: !!t, amountOf, monthChecks, trendChecks,
     bankOn, checking, billMatches, depositMatches,
     spent, categories, status, lastMonth, repeating, safe,
-    plan, extraPay,
+    plan, extraPay, valueOf,
   };
 }

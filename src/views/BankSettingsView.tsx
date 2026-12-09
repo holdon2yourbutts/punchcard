@@ -119,6 +119,18 @@ export default function BankSettingsView() {
             Updated {bank.syncedAt ? when(bank.syncedAt) : 'never'} · refreshes every morning · last 60 days of transactions
           </p>
           <p className="small"><a href={href({ view: 'transactions' })}>See transactions and set categories</a></p>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={bankPrefs.autoSort}
+              onChange={(e) => saveBankPrefs({ ...bankPrefs, autoSort: e.target.checked }).catch(() => setError("Couldn't save. Check your connection and try again."))}
+            />
+            Sort new merchants with Claude each morning
+          </label>
+          <p className="muted small">
+            After the morning refresh, merchants still on an automatic guess go to Claude once each. It never changes a category you set.
+            Most mornings there's nothing new, so it costs a few cents a month.
+          </p>
           <div className="row-buttons">
             <button className="ghost" onClick={refresh} disabled={!!busy}>{busy === 'sync' ? 'Refreshing…' : 'Refresh now'}</button>
             <button className="ghost" onClick={disconnect} disabled={!!busy}>{busy === 'disconnect' ? 'Disconnecting…' : 'Disconnect'}</button>

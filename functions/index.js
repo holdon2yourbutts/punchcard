@@ -4,13 +4,14 @@
 //   users/{uid}/bank/snapshot   { syncedAt, accounts, transactions, errors } — what the app shows.
 //
 // The app calls bankConnect (with a setup token), bankSync (refresh) and bankDisconnect. bankDailySync refreshes
-// everyone once a morning. SimpleFIN expects about 24 requests a day at most, so refreshes are at least an hour apart.
+// everyone once a morning, then has Claude sort any new merchants (ai.js). SimpleFIN expects about 24 requests a day at most, so refreshes are at least an hour apart.
 import { initializeApp } from 'firebase-admin/app';
 import { getFirestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { accountsUrl, claimUrlFromToken, normalize, parseAccessUrl, SimplefinError } from './simplefin.js';
+import { anthropicKey, autoSort } from './ai.js';
 
 initializeApp();
 const db = getFirestore();
@@ -98,15 +99,28 @@ export const bankDisconnect = onCall(async (req) => {
 });
 
 /** Every morning (Pacific): refresh each connected user. */
-export const bankDailySync = onSchedule({ schedule: '17 5 * * *', timeZone: 'America/Los_Angeles' }, async () => {
-  const secrets = await db.collection('bankSecrets').get();
-  for (const doc of secrets.docs) {
-    const s = doc.data();
-    if (!s.accessUrl || s.revoked) continue;
-    try {
-      await fetchAndStore(doc.id, s.accessUrl);
-    } catch (e) {
-      logger.warn(`daily sync failed for a user: ${e?.message ?? e}`);
+export const bankDailySync = onSchedule(
+  { schedule: '17 5 * * *', timeZone: 'America/Los_Angeles', secrets: [anthropicKey], timeoutSeconds: 540, memory: '512MiB' },
+  async () => {
+    const secrets = await db.collection('bankSecrets').get();
+    for (const doc of secrets.docs) {
+      const s = doc.data();
+      if (!s.accessUrl || s.revoked) continue;
+      try {
+        await fetchAndStore(doc.id, s.accessUrl);
+      } catch (e) {
+        logger.warn(`daily sync failed for a user: ${e?.message ?? e}`);
+        continue;
+      }
+      // Then Claude sorts merchants it hasn't seen (most mornings there are none, and nothing is spent).
+      try {
+        await autoSort(doc.id);
+      } catch (e) {
+        logger.warn(`auto-sort failed for a user: ${e?.message ?? e}`);
+      }
     }
-  }
-});
+  },
+);
+
+// Claude: categorizing transactions and the budgeting advisor.
+export { aiAdvisor, aiCategorize } from './ai.js';

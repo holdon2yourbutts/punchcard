@@ -47,6 +47,18 @@ export interface BankPrefs extends CategoryChoices {
   budgets: Record<string, number>;
   /** Repeating charges you said aren't bills, by merchant keyword. */
   ignoredRecurring: string[];
+  /** Let Claude sort new merchants each morning (functions/ai.js autoSort). */
+  autoSort: boolean;
+  /** Merchant keywords Claude has already been shown, so each is sent once. Written by the server. */
+  claudeChecked: string[];
+  /** What the last morning sort saved, to show and undo. */
+  autoSorted: AutoSorted | null;
+}
+
+export interface AutoSorted {
+  /** YYYY-MM-DD (Pacific). */
+  day: string;
+  items: { keyword: string; category: string; merchant: string; count: number }[];
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;

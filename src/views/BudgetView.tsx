@@ -5,6 +5,7 @@ import { NOT_SPENDING } from '../engine/bank';
 import { daysInMonth } from '../engine/dates';
 import { billFromRecurring, type Recurring } from '../engine/recurring';
 import MonthPlanCard from '../ui/MonthPlanCard';
+import AdvisorCard from '../ui/AdvisorCard';
 import RepeatingCard from '../ui/RepeatingCard';
 import SafeToSpendCard from '../ui/SafeToSpendCard';
 import SpendingCard from '../ui/SpendingCard';
@@ -44,6 +45,7 @@ export default function BudgetView() {
       {bankOn && !checking && (
         <p className="muted small">Pick your checking account in <a href={href({ view: 'settings' })}>Settings</a> to see what's safe to spend.</p>
       )}
+      {bankOn && <AdvisorCard mp={mp} />}
       {safe && checking && <SafeToSpendCard s={safe} accountName={checking.name} hasBudgets={!!status?.budgeted} />}
       {status && (
         <SpendingCard

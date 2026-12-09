@@ -276,6 +276,17 @@ export function watchBankPrefs(uid: string, onData: (p: BankPrefs) => void, onEr
           ).map(([id, l]) => [id, { bill: l.bill, due: l.due }]),
         ),
         ignoredRecurring: arr<unknown>(d?.ignoredRecurring).filter((c): c is string => typeof c === 'string' && !!c),
+        autoSort: d?.autoSort !== false,
+        claudeChecked: arr<unknown>(d?.claudeChecked).filter((c): c is string => typeof c === 'string' && !!c),
+        autoSorted:
+          d?.autoSorted && isDate(d.autoSorted.day)
+            ? {
+                day: d.autoSorted.day,
+                items: arr<DocumentData>(d.autoSorted.items)
+                  .filter((x) => typeof x?.keyword === 'string' && typeof x?.category === 'string')
+                  .map((x) => ({ keyword: x.keyword, category: x.category, merchant: str(x.merchant), count: num(x.count) })),
+              }
+            : null,
         budgets: Object.fromEntries(
           Object.entries((d?.budgets ?? {}) as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]) && e[1] > 0),
         ),

@@ -27,7 +27,7 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
   const [budget, setBudget] = useState<Budget | null>(null);
   const [payslips, setPayslips] = useState<Payslips>({});
   const [bank, setBank] = useState<BankSnapshot | null>(null);
-  const [bankPrefs, setBankPrefs] = useState<BankPrefs>({ checkingAccount: null, ...NO_CHOICES, billLinks: {}, budgets: {}, ignoredRecurring: [] });
+  const [bankPrefs, setBankPrefs] = useState<BankPrefs>({ checkingAccount: null, ...NO_CHOICES, billLinks: {}, budgets: {}, ignoredRecurring: [], autoSort: true, claudeChecked: [], autoSorted: null });
   const [error, setError] = useState('');
   const today = localToday();
   const range = useMemo(() => dayWindow(today), [today]);

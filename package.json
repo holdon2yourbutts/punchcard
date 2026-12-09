@@ -10,7 +10,8 @@
     "test": "vitest run",
     "preview": "vite preview",
     "deploy": "npm test && npm run build && npx firebase-tools deploy --only hosting,firestore:rules",
-    "deploy:functions": "npm install --prefix functions && npx firebase-tools deploy --only functions"
+    "build:functions": "rolldown src/engine/serverShared.ts --format esm --file functions/lib/shared.js",
+    "deploy:functions": "npm run build:functions && npm install --prefix functions && npx firebase-tools deploy --only functions"
   },
   "dependencies": {
     "firebase": "^13.4.0",
