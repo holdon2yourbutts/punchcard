@@ -314,7 +314,14 @@ table.accounts td:last-child { text-align: center; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip { min-height: 32px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--fg); font-size: .9rem; }
 .chip.on { background: var(--accent); border-color: var(--accent); color: var(--card); font-weight: 600; }
-.txn-date { margin: 14px 0 2px; font-size: .8rem; color: var(--muted); font-weight: 600; }
+.txn-date { display: flex; align-items: center; gap: 8px; margin: 10px 0 2px; padding: 6px 0; font-size: .8rem; color: var(--muted); font-weight: 600; cursor: pointer; list-style: none; }
+.txn-date::-webkit-details-marker { display: none; }
+.txn-date:hover, .txn-date:hover .fold-arrow { color: var(--accent); }
+.txn-day-sum { margin-left: auto; font-weight: 400; }
+.txn-day-sum strong { color: var(--accent); }
+.txn-date .fold-arrow { font-size: 1.1rem; }
+.txn-day[open] > .txn-date .fold-arrow { transform: rotate(90deg); }
+.txn-fold-all { margin: 4px 0 0; text-align: right; }
 .txnlist { list-style: none; margin: 0; padding: 0; }
 .txnlist li { border-bottom: 1px solid var(--line); }
 .txnlist li.similar { background: color-mix(in srgb, var(--accent) 5%, transparent); box-shadow: inset 3px 0 0 color-mix(in srgb, var(--accent) 50%, transparent); }

@@ -23,6 +23,8 @@ export default function TransactionsView({ category }: { category?: string }) {
   const { bank, bankPrefs, saveBankPrefs, budget } = useUserData();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
+  /** Days folded shut. */
+  const [closed, setClosed] = useState<Set<string>>(new Set());
   const [pick, setPick] = useState('');
   /** Keyword words picked for the selection; null = the suggestion. */
   const [picked, setPicked] = useState<string[] | null>(null);
@@ -164,16 +166,47 @@ export default function TransactionsView({ category }: { category?: string }) {
         {error && <p className="warn">{error}</p>}
         {!shown.length && <p className="muted">No transactions{category ? ` in ${category}` : ''}{q ? ` matching "${search}"` : ''}.</p>}
 
-        {days.map((d) => (
-          <div key={d.date}>
-            <h3 className="txn-date">{fmtDate(d.date)}</h3>
+        {days.length > 1 && (
+          <p className="small txn-fold-all">
+            <button type="button" className="code-link" onClick={() => setClosed(closed.size ? new Set() : new Set(days.map((d) => d.date)))}>
+              {closed.size ? 'Expand all days' : 'Collapse all days'}
+            </button>
+          </p>
+        )}
+        {days.map((d) => {
+          const dayOut = d.items.reduce((s, x) => s + (x.t.amount < 0 ? -x.t.amount : 0), 0);
+          const dayIn = d.items.reduce((s, x) => s + (x.t.amount > 0 ? x.t.amount : 0), 0);
+          const picked = d.items.filter((x) => selected.has(x.t.id)).length;
+          return (
+          <details
+            key={d.date}
+            className="txn-day"
+            open={!closed.has(d.date)}
+            onToggle={(e) => {
+              const open = e.currentTarget.open;
+              if (open === !closed.has(d.date)) return;
+              const next = new Set(closed);
+              if (open) next.delete(d.date);
+              else next.add(d.date);
+              setClosed(next);
+            }}
+          >
+            <summary className="txn-date">
+              <span>{fmtDate(d.date)}</span>
+              <span className="txn-day-sum">
+                {d.items.length} · {dayOut > 0 && `−${money(dayOut)}`}{dayOut > 0 && dayIn > 0 && ' '}{dayIn > 0 && `+${money(dayIn)}`}
+                {picked > 0 && <strong> · {picked} selected</strong>}
+              </span>
+              <span className="fold-arrow" aria-hidden>›</span>
+            </summary>
             <ul className="txnlist">
               {d.items.map(({ t, category: c, source, keyword: k, link }) => (
                 <TxnRow key={t.id} t={t} category={c} source={source} keyword={k} bill={link ? `${billName.get(link.bill) ?? 'Removed bill'} · due ${fmtDate(link.due)}` : undefined} account={accountName.get(t.account) ?? ''} checked={selected.has(t.id)} similar={tinted.has(t.id)} onToggle={() => toggle(t.id)} />
               ))}
             </ul>
-          </div>
-        ))}
+          </details>
+          );
+        })}
       </section>
 
       {selected.size > 0 && (
