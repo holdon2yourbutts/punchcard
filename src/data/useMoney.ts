@@ -1,5 +1,7 @@
 // This month's money picture, shared by Home and Budget: paychecks as they land, bank matches (cleared bills,
 // landed deposits), spending against budgets, safe to spend, the monthly plan, and repeating charges.
+import { useMemo } from 'react';
+import { basePayEstimator } from '../engine/basePay';
 import { billsDue, incomeDue, monthAfter, monthPlan, paycheckArrival, type CheckAmount } from '../engine/budget';
 import { billKey, categoryList, matchBillsWithLinks, matchDeposits, spending, type Expected, type Match } from '../engine/bank';
 import { budgetStatus, safeToSpend, type Upcoming } from '../engine/spendPlan';
@@ -26,11 +28,19 @@ export function useMoney() {
   const { paychecks: monthChecks } = usePaychecks(firstCheckPeriod([y, m]), 2);
   const { paychecks: trendChecks } = usePaychecks(shiftPayPeriod(nextPaycheckPeriod(today), -TREND_CHECKS).start, TREND_CHECKS);
   const t = takeHomeSettings(tax);
-  const amountOf = (c: Paycheck): CheckAmount => ({
-    payDate: paycheckArrival(c.period, budget.paycheckDayEarly),
-    amount: t ? paycheckTaxes(c.summary.gross, t, { year: parseDate(c.payDate)[0] }).net : c.summary.gross,
-    label: t ? 'Paycheck (take-home)' : 'Paycheck (gross)',
-  });
+  const estimator = useMemo(() => basePayEstimator(env), [env]);
+  /** Base (scheduled) gross; past the last schedule, estimated from its last months. */
+  const baseOf = (c: Paycheck) => estimator(c).gross;
+  const amountOf = (c: Paycheck): CheckAmount => {
+    const base = estimator(c);
+    // Days past the schedule add nothing to projected pay: the estimate stands in for them.
+    const gross = c.summary.gross + base.gross - c.summary.scheduledGross;
+    return {
+      payDate: paycheckArrival(c.period, budget.paycheckDayEarly),
+      amount: t ? paycheckTaxes(gross, t, { year: parseDate(c.payDate)[0] }).net : gross,
+      label: `${t ? 'Paycheck (take-home' : 'Paycheck (gross'}${base.estimated ? ', estimated' : ''})`,
+    };
+  };
   const monthName = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long' });
 
   // ---- Bank: cleared bills and landed deposits ----
@@ -94,7 +104,7 @@ export function useMoney() {
   const valueOf = (gross: number, payDate: string) => (t ? paycheckTaxes(gross, t, { year: parseDate(payDate)[0] }).net : gross);
   const [check1, check2] = monthChecks ?? [];
   const plan = check1 && check2 && (budget.bills.length || budget.incomes.length || budget.setAsides?.length)
-    ? monthPlan(budget, { check1: valueOf(check1.summary.scheduledGross, check1.payDate), check2: valueOf(check2.summary.scheduledGross, check2.payDate) })
+    ? monthPlan(budget, { check1: valueOf(baseOf(check1), check1.payDate), check2: valueOf(baseOf(check2), check2.payDate) })
     : null;
   const extraPay = (monthChecks ?? []).reduce((s, c) => s + valueOf(c.summary.gross, c.payDate) - valueOf(c.summary.scheduledGross, c.payDate), 0);
 
@@ -102,6 +112,6 @@ export function useMoney() {
     today, y, m, monthName, takeHome: !!t, amountOf, monthChecks, trendChecks,
     bankOn, checking, billMatches, depositMatches,
     spent, categories, status, lastMonth, repeating, safe,
-    plan, extraPay, valueOf,
+    plan, extraPay, valueOf, baseOf,
   };
 }

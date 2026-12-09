@@ -1,5 +1,6 @@
 // What extra work is worth, and base pay months ahead, for the budgeting advisor: so it can say "pick up two
 // shifts a month" with numbers from the person's own schedule, rates and pay rules.
+import { basePayEstimator } from './basePay';
 import { billsDue, incomeDue, paycheckArrival, type Budget } from './budget';
 import { addDays, parseDate, ymd } from './dates';
 import { getPayPeriod, shiftPayPeriod, type PayPeriod } from './payPeriod';
@@ -89,6 +90,8 @@ export interface MonthForecast {
   paychecks: { lands: string; amount: number }[];
   /** The month's two paychecks at base pay (the schedule, no overtime), as `valueOf` gives them. */
   basePay: number;
+  /** Base pay is (partly) estimated: the schedule isn't entered that far, so it's the last months it covers. */
+  estimated: boolean;
   otherIncome: number;
   /** Bills due that month (yearly and quarterly bills land in their month). */
   bills: number;
@@ -99,7 +102,7 @@ export interface MonthForecast {
 
 /**
  * Base pay, income, bills and set-asides for `months` months starting with the month after `today`, from the schedule
- * and rate history (raises already entered count). A month's checks are the 16th–end of the month before (paid
+ * and rate history (raises already entered count). Past the last schedule, base pay continues as in its last months. A month's checks are the 16th–end of the month before (paid
  * around the 5th) and the 1st–15th (paid around the 20th), as in the monthly plan.
  */
 export function forecastMonths(
@@ -116,6 +119,7 @@ export function forecastMonths(
   for (let i = 0; i < months * 2; i++) periods.push(shiftPayPeriod(start, i));
   // Nothing logged that far ahead: only the schedule matters (scheduledGross ignores logs anyway).
   const checks = calculatePaychecks(periods, new Map(), env);
+  const baseOf = basePayEstimator(env);
   const setAsides = (budget.setAsides ?? []).reduce((s, x) => s + Math.max(0, x.amount), 0);
   const out: MonthForecast[] = [];
   for (let i = 0; i < months; i++) {
@@ -124,13 +128,15 @@ export function forecastMonths(
     const m = ((firstMonth[1] - 1 + i) % 12) + 1;
     const from = ymd(y, m, 1);
     const to = addDays(m === 12 ? ymd(y + 1, 1, 1) : ymd(y, m + 1, 1), -1);
-    const basePay = valueOf(a.summary.scheduledGross, a.payDate) + valueOf(b.summary.scheduledGross, b.payDate);
+    const [ba, bb] = [baseOf(a), baseOf(b)];
+    const basePay = valueOf(ba.gross, a.payDate) + valueOf(bb.gross, b.payDate);
     const otherIncome = incomeDue(budget.incomes, from, to).reduce((s, x) => s + x.income.amount, 0);
     const bills = billsDue(budget.bills, from, to).reduce((s, x) => s + x.bill.amount, 0);
     out.push({
       month: from.slice(0, 7),
-      paychecks: [a, b].map((c) => ({ lands: paycheckArrival(c.period, budget.paycheckDayEarly), amount: r2(valueOf(c.summary.scheduledGross, c.payDate)) })),
+      paychecks: ([[a, ba], [b, bb]] as const).map(([c, base]) => ({ lands: paycheckArrival(c.period, budget.paycheckDayEarly), amount: r2(valueOf(base.gross, c.payDate)) })),
       basePay: r2(basePay),
+      estimated: ba.estimated || bb.estimated,
       otherIncome: r2(otherIncome),
       bills: r2(bills),
       setAsides: r2(setAsides),

@@ -136,7 +136,7 @@ export function advisorContext(
   return {
     work: workContext(mp, work.env, work.upcoming),
     forecast: {
-      note: `Each month ahead at base pay (the schedule and raises already entered, no overtime): its two paychecks${mp.takeHome ? ' after taxes' : ' (gross)'}, other income, the bills due that month, set-asides, and what's free. Spending on budgets comes out of "free".`,
+      note: `Each month ahead at base pay (the schedule and raises already entered, no overtime; where the schedule isn't entered yet, "estimated" is true and base pay is assumed to continue as in recent months, so plan on it like any other month): its two paychecks${mp.takeHome ? ' after taxes' : ' (gross)'}, other income, the bills due that month, set-asides, and what's free. Spending on budgets comes out of "free".`,
       months,
     },
     importantDates: importantDatesContext(mp, budget, months),
@@ -164,7 +164,7 @@ export function advisorContext(
       thisMonth: (monthChecks ?? []).map((c) => ({
         payDate: amountOf(c).payDate,
         amount: r(amountOf(c).amount),
-        atBasePay: r(valueOf(c.summary.scheduledGross, c.payDate)),
+        atBasePay: r(valueOf(mp.baseOf(c), c.payDate)),
         status: c.payDate < today ? 'paid' : 'projected from the schedule',
       })),
       recent: (trendChecks ?? [])
