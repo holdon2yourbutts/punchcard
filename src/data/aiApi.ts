@@ -34,6 +34,22 @@ export interface ChatTurn {
   text: string;
 }
 
+/**
+ * Near (or past) the daily request limit the server asks before going on, since each request costs money. Ask the
+ * person (CostConfirm), then call again with `confirm`.
+ */
+export class NeedsConfirm extends Error {
+  readonly stage: 'near' | 'over';
+  readonly count: number;
+  readonly limit: number;
+  constructor(stage: 'near' | 'over', count: number, limit: number) {
+    super('Before we continue: Claude requests cost money.');
+    this.stage = stage;
+    this.count = count;
+    this.limit = limit;
+  }
+}
+
 /** Claude can take a while on a long question: well past the default 70 s callable timeout. */
 const TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -43,6 +59,8 @@ const call = async <T,>(name: string, data: unknown): Promise<T> => {
   } catch (e) {
     const err = e as FunctionsError;
     const code = err.code?.replace('functions/', '') ?? '';
+    const d = err.details as { confirm?: string; count?: number; limit?: number } | undefined;
+    if (code === 'resource-exhausted' && (d?.confirm === 'near' || d?.confirm === 'over')) throw new NeedsConfirm(d.confirm, Number(d.count) || 0, Number(d.limit) || 30);
     if (code === 'not-found') throw new Error("Claude isn't set up on the server yet (Cloud Functions not deployed).");
     if (code === 'deadline-exceeded') throw new Error('Claude took too long. Try again, or ask something narrower.');
     const ours = ['invalid-argument', 'failed-precondition', 'resource-exhausted', 'unavailable', 'unauthenticated', 'internal'].includes(code);
@@ -50,7 +68,11 @@ const call = async <T,>(name: string, data: unknown): Promise<T> => {
   }
 };
 
-export const categorizeWithClaude = (categories: string[], groups: MerchantGroup[]) =>
-  call<{ suggestions: CategorySuggestion[]; newCategories: string[] }>('aiCategorize', { categories, groups });
+export const categorizeWithClaude = (categories: string[], groups: MerchantGroup[], confirm = false) =>
+  call<{ suggestions: CategorySuggestion[]; newCategories: string[] }>('aiCategorize', { categories, groups, confirm });
 
-export const askAdvisor = (messages: ChatTurn[], context: unknown) => call<AdvisorAnswer>('aiAdvisor', { messages, context });
+export const askAdvisor = (messages: ChatTurn[], context: unknown, confirm = false) => call<AdvisorAnswer>('aiAdvisor', { messages, context, confirm });
+
+/** The day's suggested questions for the chat. `skipped`: near the daily limit, so none were made. */
+export const suggestQuestions = (context: unknown, previous: string[]) =>
+  call<{ suggestions: string[]; skipped?: boolean }>('aiSuggest', { context, previous });

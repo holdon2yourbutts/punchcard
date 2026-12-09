@@ -1,4 +1,5 @@
 // Bills and other income (VA disability, a side job…): what repeats when, and how it lines up with paydays.
+import type { ImportantDate } from './importantDates';
 import { addDays, dayDiff, daysInMonth, parseDate, ymd } from './dates';
 import { isBusinessDay, scheduledPayDate, type PayPeriod } from './payPeriod';
 
@@ -63,6 +64,8 @@ export interface Budget {
   /** The bank posts paychecks a business day before payday. */
   paycheckDayEarly?: boolean;
   setAsides?: SetAside[];
+  /** Birthdays, anniversaries and holidays they plan spending around. */
+  dates?: ImportantDate[];
 }
 
 export const EMPTY_BUDGET: Budget = { bills: [], incomes: [] };

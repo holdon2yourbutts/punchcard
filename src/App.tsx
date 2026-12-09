@@ -12,6 +12,7 @@ import DayView from './views/DayView';
 import SchedulesView from './views/SchedulesView';
 import YearView from './views/YearView';
 import SettingsView from './views/SettingsView';
+import ImportantDatesView from './views/ImportantDatesView';
 import TaxSettingsView from './views/TaxSettingsView';
 import PaycheckSettingsView from './views/PaycheckSettingsView';
 import BankSettingsView from './views/BankSettingsView';
@@ -56,7 +57,7 @@ function Screen({ route }: { route: Route }) {
     case 'day': return <DayView key={route.date ?? 'today'} date={route.date} />;
     case 'schedules': return <SchedulesView />;
     case 'year': return <YearView year={route.year} />;
-    case 'settings': return <><SettingsView /><PaycheckSettingsView /><BankSettingsView /><TaxSettingsView /></>;
+    case 'settings': return <><SettingsView /><PaycheckSettingsView /><ImportantDatesView /><BankSettingsView /><TaxSettingsView /></>;
     case 'bills': return <BillsView />;
     case 'budget': return <BudgetView />;
     case 'transactions': return <TransactionsView key={route.category ?? 'all'} category={route.category} />;

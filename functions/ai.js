@@ -4,7 +4,12 @@
 // reaches the app. The app sends what Claude needs (merchant descriptions, or a summary of its own numbers);
 // nothing here reads bank secrets.
 //
-//   aiUsage/{uid}   { day, count } — requests today, server only (firestore.rules lets no app read it).
+//   aiUsage/{uid}   { day, count, ack } — requests today and which cost warning they've accepted today; server only
+//                   (firestore.rules lets no app read it).
+//
+// The daily limit is soft: from WARN_AT requests, and again past DAILY_LIMIT, the app asks once ("Before we
+// continue…") with what requests cost, and the request goes ahead when they say yes. HARD_STOP is only a backstop
+// against a runaway loop.
 //
 // Each morning, after the bank refresh, autoSort sends Claude only the merchants still on an automatic guess that it
 // hasn't looked at before, and saves its rules (never over a category you chose). That run doesn't count toward the
@@ -19,8 +24,12 @@ import { assignCategory, categoryList, categoryOf, hasKeyword, merchantGroups, u
 export const anthropicKey = defineSecret('ANTHROPIC_API_KEY');
 
 const MODEL = 'claude-opus-5-5';
-/** Requests per person per day (Pacific), so a stuck button or a bug can't run up the bill. */
-export const DAILY_LIMIT = 15;
+/** Requests per person per day (Pacific) before a second cost warning; not a hard cap. */
+export const DAILY_LIMIT = 30;
+/** Where the first warning comes. */
+export const WARN_AT = 25;
+/** The real cap, so a stuck button or a bug can't run up the bill. */
+export const HARD_STOP = 100;
 
 const requireUser = (req) => {
   if (!req.auth?.uid) throw new HttpsError('unauthenticated', 'Sign in first.');
@@ -29,16 +38,29 @@ const requireUser = (req) => {
 
 const pacificDay = (now = new Date()) => now.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
 
-/** Counts a request against today's limit, or refuses it. */
-async function spend(uid) {
+/**
+ * Counts a request against today's total. Near or past the daily limit it needs `confirmed` (once per stage per
+ * day), else it throws 'resource-exhausted' with details { confirm: 'near' | 'over', count, limit } for the app to
+ * ask. Automatic requests (`auto`) never ask: they return false and don't run.
+ */
+export async function spend(uid, { confirmed = false, auto = false } = {}) {
   const db = getFirestore();
   const ref = db.doc(`aiUsage/${uid}`);
   const day = pacificDay();
-  await db.runTransaction(async (tx) => {
+  return db.runTransaction(async (tx) => {
     const d = (await tx.get(ref)).data();
-    const count = d?.day === day ? d.count ?? 0 : 0;
-    if (count >= DAILY_LIMIT) throw new HttpsError('resource-exhausted', `That's the ${DAILY_LIMIT} Claude requests for today. It resets at midnight.`);
-    tx.set(ref, { day, count: count + 1 });
+    const today = d?.day === day;
+    const count = today ? d.count ?? 0 : 0;
+    if (count >= HARD_STOP) throw new HttpsError('resource-exhausted', `That's ${HARD_STOP} Claude requests today, the most allowed. It resets at midnight.`);
+    const stage = count >= DAILY_LIMIT ? 'over' : count >= WARN_AT ? 'near' : null;
+    let ack = today ? d.ack ?? null : null;
+    if (stage && ack !== stage && !(stage === 'near' && ack === 'over')) {
+      if (auto) return false;
+      if (!confirmed) throw new HttpsError('resource-exhausted', 'Before we continue: Claude requests cost money.', { confirm: stage, count, limit: DAILY_LIMIT });
+      ack = stage;
+    }
+    tx.set(ref, { day, count: count + 1, ack });
+    return true;
   });
 }
 
@@ -132,7 +154,7 @@ export const aiCategorize = onCall({ secrets: [anthropicKey], timeoutSeconds: 18
     source: str(g.source, 12),
   }));
   if (!groups.length) throw new HttpsError('invalid-argument', 'No transactions to sort.');
-  await spend(uid);
+  await spend(uid, { confirmed: d.confirm === true });
   return categorize(categories, groups);
 });
 
@@ -264,6 +286,7 @@ What to do:
 - "work.nextDays" lists their shifts for the next two weeks, so you can point at specific days off to pick up.
 - Paying bills from paychecks: each bill has a "nextDue" date and "paidFrom" (check1 = the paycheck around the 5th, check2 = around the 20th, or an other-income id); "forecast.months[].paychecks" gives the exact dates each check lands. A bill should come out of the most recent paycheck that lands before it's due, so the money is there in time: a bill due the 1st–4th comes from the previous month's 20th check, one due between the 5th and 19th from the 5th check, one due the 20th or later from the 20th check. Then balance the two: if one paycheck carries much more than the other, move bills whose due dates allow it, or say how much to hold back from the lighter check for the heavier one. When a bill comes due before the check that should cover it lands (e.g. rent on the 1st paid from the 20th check), say how much to keep in checking from that check. For "how much should I save for next month's bills", add up next month's bills by which check covers them, and point out any month in the forecast with a large yearly bill to start saving for early (amount ÷ paychecks until then).
 - The snapshot includes their recent transactions (about 90 days, one per line). Use them to answer specific questions (what they spent at a place, what a charge was, how often they eat out) and to point at real merchants when suggesting cuts. Totals by category are already worked out in "spending": use those rather than adding up lines yourself. Card and account numbers are blanked out; don't ask for them.
+- "importantDates" lists birthdays, anniversaries and holidays they spend on, with "paychecksBefore" (paychecks landing before the date). When they ask about one, plan the saving across those paychecks; if it's too close to save for comfortably, say what fits in the checks left or what to trim. If there's no amount, ask what they'd like to spend or suggest one from their budget.
 - When drafting budgets, base them on their recent spending, trim where there's room, and make sure budgets + bills + set-asides fit in base take-home pay. Use their category names; you may add a new one if it clearly helps.
 - You're not a licensed financial advisor. For investing, debt or tax choices beyond budgeting, give general guidance and suggest a professional when the stakes are high. Don't add disclaimers to ordinary budgeting answers.
 
@@ -281,7 +304,7 @@ export const aiAdvisor = onCall({ secrets: [anthropicKey], timeoutSeconds: 300, 
     .filter((m) => m.content);
   while (messages.length && messages[0].role !== 'user') messages.shift();
   if (!messages.length || messages[messages.length - 1].role !== 'user') throw new HttpsError('invalid-argument', 'Ask something first.');
-  await spend(uid);
+  await spend(uid, { confirmed: d.confirm === true });
   return ask({
     system: [
       { type: 'text', text: ADVISOR_SYSTEM },
@@ -291,4 +314,52 @@ export const aiAdvisor = onCall({ secrets: [anthropicKey], timeoutSeconds: 300, 
     schema: ADVISOR_SCHEMA,
     messages,
   });
+});
+
+// ---- Suggested questions ----
+
+const SUGGEST_SCHEMA = {
+  type: 'object',
+  properties: {
+    suggestions: {
+      type: 'array',
+      description: 'Four questions, most useful first.',
+      items: { type: 'string', description: 'In their voice, under 70 characters.' },
+    },
+  },
+  required: ['suggestions'],
+  additionalProperties: false,
+};
+
+const SUGGEST_SYSTEM = `You write the starter questions shown as tappable buttons above the chat box in Punchcard's "Ask Claude" budgeting chat. Tapping one sends it as their message, so write each in their own voice (first person), as a question or request under 70 characters, specific to their numbers: real names, dollar amounts and dates. Write four, most useful first.
+
+What's useful right now:
+- Important dates ("importantDates"). Saving works when there are enough paychecks left: suggest saving for a date when "paychecksBefore" is about 3 or more and the amount fits comfortably in what's free per paycheck (forecast "free"), e.g. "How can I save $500 for our anniversary by March 14?". Usually that's 4 to 10 weeks out; for a big amount, earlier. Use "usuallySpend"; with no amount, ask how much to plan ("How much should I set aside for Mom's birthday?"). With only 1 or 2 paychecks left, don't suggest saving up; ask whether it's affordable instead ("Can I afford $200 for Mom's birthday next week?"). Skip a date that's far off unless its amount is large next to what's free, a date already covered by a set-aside of the same name, and dates that have passed. At most two about dates.
+- Money now: checking or safe-to-spend running low before the next paycheck, a big bill coming, a category over budget or on pace to go over, spending well above last month.
+- Paychecks coming: what the next check needs to cover, how much to hold back for bills before the one after, a tight month ahead in the forecast.
+- If nothing stands out, a useful planning question for their situation (budgets if they have none, a goal, where to cut).
+
+Don't suggest anything their data shows is already handled, and don't repeat yesterday's suggestions unless one is still the most useful. Return only the questions.`;
+
+export const aiSuggest = onCall({ secrets: [anthropicKey], timeoutSeconds: 120, memory: '512MiB' }, async (req) => {
+  const uid = requireUser(req);
+  const d = req.data ?? {};
+  const context = str(typeof d.context === 'string' ? d.context : JSON.stringify(d.context ?? {}), 60000);
+  const previous = (Array.isArray(d.previous) ? d.previous : []).map((p) => str(p, 120)).slice(0, 6);
+  // Automatic: near the daily limit it skips rather than asking, and the app keeps its last suggestions.
+  if (!(await spend(uid, { auto: true }))) return { suggestions: [], skipped: true };
+  const res = await ask({
+    system: [{ type: 'text', text: SUGGEST_SYSTEM }],
+    effort: 'low',
+    maxTokens: 2000,
+    schema: SUGGEST_SCHEMA,
+    messages: [
+      {
+        role: 'user',
+        content: `Today is ${pacificDay()}.${previous.length ? `\nYesterday's suggestions: ${JSON.stringify(previous)}` : ''}\nTheir finances, from the app:\n${context}`,
+      },
+    ],
+  });
+  const suggestions = (Array.isArray(res?.suggestions) ? res.suggestions : []).map((x) => str(x, 120).trim()).filter(Boolean).slice(0, 4);
+  return { suggestions };
 });

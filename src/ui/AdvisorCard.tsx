@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { newChatId, openChatId, setOpenChat, takeLocalChats, type SavedChat } from '../data/advisorChats';
-import { advisorContext } from '../data/advisorContext';
-import { askAdvisor, type AdvisorAnswer, type ChatTurn } from '../data/aiApi';
+import { advisorContext, suggestionContext } from '../data/advisorContext';
+import { askAdvisor, NeedsConfirm, suggestQuestions, type AdvisorAnswer, type ChatTurn } from '../data/aiApi';
 import type { useMoney } from '../data/useMoney';
 import { usePaychecks } from '../data/usePaychecks';
-import { deleteChat, saveChat, watchChats } from '../data/store';
+import { deleteChat, saveChat, saveSuggestions, watchChats, watchSuggestions, type Suggestions } from '../data/store';
 import { useUserData } from '../data/userData';
 import { categoryList } from '../engine/bank';
 import { isDate } from '../engine/dates';
 import { fmtDate, money } from './format';
+import CostConfirm from './CostConfirm';
 import Fold from './Fold';
 
 interface Turn extends ChatTurn {
@@ -88,6 +89,8 @@ interface Outcome {
   chatId: string;
   turns: Turn[];
   error?: string;
+  /** Near the daily limit: ask before sending again. */
+  confirm?: NeedsConfirm;
   /** The question to put back in the box when it failed. */
   draft?: string;
 }
@@ -97,6 +100,9 @@ interface Outcome {
  * mid-request (leaving the page, the phone sleeping): it's saved when it arrives and a remounted card picks it up.
  */
 const pending = new Map<string, Promise<Outcome>>();
+
+/** Suggestion requests already made this session (by user and basis), so a failure isn't retried on every render. */
+const suggestAsked = new Set<string>();
 
 /** Chat with Claude about the budget: it sees a summary of balances, bills, pay and spending, and can propose budgets and savings goals to apply. */
 export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> }) {
@@ -113,6 +119,10 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(() => pending.has(uid));
   const [error, setError] = useState('');
+  /** A question held back by the cost warning, with the chat it goes after. */
+  const [confirm, setConfirm] = useState<{ need: NeedsConfirm; question: string; base: Turn[] } | null>(null);
+  /** The day's suggested questions (undefined while loading, null when there are none yet). */
+  const [suggested, setSuggested] = useState<Suggestions | null | undefined>(undefined);
   const endRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   const chatRef = useRef(chatId);
@@ -156,7 +166,8 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
   const settle = (o: Outcome) => {
     if (!mounted.current) return;
     if (o.chatId === chatRef.current) setTurns(o.turns);
-    if (o.error) {
+    if (o.confirm) setConfirm({ need: o.confirm, question: o.draft ?? '', base: o.turns });
+    else if (o.error) {
       setError(o.error);
       setDraft(o.draft ?? '');
     }
@@ -174,26 +185,44 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [uid]);
 
-  /** Asks `text` after the conversation `base`. */
-  const send = (text: string, base: Turn[] = turns) => {
+  // Suggested questions: made by Claude once a day (and when important dates change), shared by every device.
+  useEffect(() => watchSuggestions(uid, setSuggested, (e) => console.error('suggestions not loaded', e)), [uid]);
+  const basis = `${mp.today}|${JSON.stringify((budget.dates ?? []).map((d) => [d.name, d.date, d.holiday, d.yearly, d.amount]))}`;
+  const ready = suggested !== undefined && !!mp.monthChecks && !!upcoming;
+  useEffect(() => {
+    const key = `${uid}|${basis}`;
+    if (!ready || suggested?.basis === basis || suggestAsked.has(key)) return;
+    suggestAsked.add(key);
+    suggestQuestions(suggestionContext(mp, budget, bank, bankPrefs, { env, upcoming }), suggested?.items ?? [])
+      .then((r) => (r.suggestions.length ? saveSuggestions(uid, { basis, items: r.suggestions, made: Date.now() }) : undefined))
+      .catch((e) => console.error('suggestions not made', e));
+    // Made from whatever the numbers are once loaded; later changes wait for tomorrow (or a dates change).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, basis, uid]);
+  const chips = suggested?.items.length ? suggested.items : STARTERS;
+
+  /** Asks `text` after the conversation `base` (`confirmed`: they've agreed to go past the cost warning). */
+  const send = (text: string, base: Turn[] = turns, confirmed = false) => {
     const q = text.trim();
     if (!q || busy || pending.has(uid)) return;
     const next: Turn[] = [...base, { role: 'user', text: q }];
     setTurns(next);
     setDraft('');
     setError('');
+    setConfirm(null);
     setBusy(true);
     const id = chatId;
     const p: Promise<Outcome> = askAdvisor(
       next.map(({ role, text: t }) => ({ role, text: t })),
       advisorContext(mp, budget, bank, bankPrefs, { env, upcoming }),
+      confirmed,
     )
       .then((a): Outcome => {
         const reply = cleanTurn({ ...a, role: 'assistant', text: a?.reply });
         if (!reply) throw new Error('Claude’s answer came back empty. Try again.');
         return { chatId: id, turns: [...next, reply] };
       })
-      .catch((e): Outcome => ({ chatId: id, turns: base, error: e instanceof Error ? e.message : String(e), draft: q }))
+      .catch((e): Outcome => e instanceof NeedsConfirm ? { chatId: id, turns: base, confirm: e, draft: q } : ({ chatId: id, turns: base, error: e instanceof Error ? e.message : String(e), draft: q }))
       .then((o) => {
         keep(uid, o.chatId, o.turns);
         pending.delete(uid);
@@ -398,9 +427,19 @@ export default function AdvisorCard({ mp }: { mp: ReturnType<typeof useMoney> })
         <div ref={endRef} />
       </div>
       {error && <p className="warn">{error}</p>}
-      {turns.length === 0 && (
+      {confirm && (
+        <CostConfirm
+          need={confirm.need}
+          onContinue={() => send(confirm.question, confirm.base, true)}
+          onCancel={() => {
+            setConfirm(null);
+            setDraft(confirm.question);
+          }}
+        />
+      )}
+      {turns.length === 0 && !confirm && (
         <div className="chips">
-          {STARTERS.map((s) => (
+          {chips.map((s) => (
             <button key={s} type="button" className="chip" disabled={busy} onClick={() => send(s)}>{s}</button>
           ))}
         </div>

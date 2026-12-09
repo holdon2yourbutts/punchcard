@@ -6,9 +6,11 @@
 //   users/{uid}/days/{YYYY-MM-DD}  DayRecord: punches, entries, optional override
 //   users/{uid}/config/bank        BankPrefs: which account is checking
 //   users/{uid}/bank/snapshot      BankSnapshot: balances and transactions, written by Cloud Functions (functions/)
+//   users/{uid}/config/suggestions The day's suggested questions for Ask Claude: basis, items, made (ms)
 //   users/{uid}/advisorChats/{id}  Ask Claude conversations: title, updated (ms), turns; deleted 30 days after the last message
 import { collection, deleteDoc, deleteField, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, type DocumentData } from 'firebase/firestore';
 import type { Payslip, Payslips } from '../engine/payslips';
+import { DATE_KINDS, HOLIDAYS, type ImportantDate } from '../engine/importantDates';
 import { db } from '../firebase';
 import { chatFrom, chatTitle, isExpired, MAX_TURNS, pruneChats, type SavedChat } from './advisorChats';
 import { isDate, localToday } from '../engine/dates';
@@ -220,7 +222,20 @@ function budgetFromDoc(d: DocumentData | undefined): Budget {
     }];
   });
   const setAsides = arr<DocumentData>(d?.setAsides).map((x, i): SetAside => ({ id: typeof x.id === 'string' ? x.id : `s${i}`, name: typeof x.name === 'string' ? x.name : '', amount: num(x.amount) }));
-  return { bills, incomes, paycheckDayEarly: d?.paycheckDayEarly === true, setAsides };
+  const dates = arr<DocumentData>(d?.dates).flatMap((x, i): ImportantDate[] => {
+    const holiday = HOLIDAYS.find((h) => h.id === x.holiday)?.id;
+    if (!holiday && !isDate(x.date)) return [];
+    return [{
+      id: typeof x.id === 'string' ? x.id : `d${i}`,
+      name: typeof x.name === 'string' ? x.name : '',
+      kind: oneOf(x.kind, DATE_KINDS.map((k) => k.value), 'other'),
+      date: isDate(x.date) ? x.date : undefined,
+      yearly: x.yearly !== false,
+      holiday,
+      amount: typeof x.amount === 'number' && x.amount > 0 ? x.amount : undefined,
+    }];
+  });
+  return { bills, incomes, paycheckDayEarly: d?.paycheckDayEarly === true, setAsides, dates };
 }
 
 export function watchBudget(uid: string, onData: (b: Budget) => void, onError: (e: Error) => void) {
@@ -332,6 +347,31 @@ export function saveChat<T extends { role: string; text: string }>(uid: string, 
 
 export function deleteChat(uid: string, id: string): Promise<void> {
   return deleteDoc(chatRef(uid, id));
+}
+
+// ---- Suggested questions ----
+
+export interface Suggestions {
+  /** What they were made from (the day and the important dates); new ones are made when it changes. */
+  basis: string;
+  items: string[];
+  made: number;
+}
+
+export function watchSuggestions(uid: string, onData: (s: Suggestions | null) => void, onError: (e: Error) => void) {
+  return onSnapshot(
+    doc(db, 'users', uid, 'config', 'suggestions'),
+    (snap) => {
+      const d = snap.data();
+      const items = arr<unknown>(d?.items).filter((x): x is string => typeof x === 'string' && !!x.trim());
+      onData(d && items.length ? { basis: str(d.basis), items, made: num(d.made) } : null);
+    },
+    onError,
+  );
+}
+
+export function saveSuggestions(uid: string, s: Suggestions): Promise<void> {
+  return setDoc(doc(db, 'users', uid, 'config', 'suggestions'), s);
 }
 
 // ---- Offline-aware writes ----

@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { categorizeWithClaude, type CategorySuggestion } from '../data/aiApi';
+import { categorizeWithClaude, NeedsConfirm, type CategorySuggestion } from '../data/aiApi';
+import CostConfirm from './CostConfirm';
 import { useUserData } from '../data/userData';
 import { assignCategory, categoryList, categoryOf, hasKeyword, type BankTxn } from '../engine/bank';
 import { merchantGroups, usableKeyword } from '../engine/claudeData';
@@ -18,13 +19,15 @@ export default function ClaudeCategorize({ txns, onDone }: { txns: BankTxn[]; on
   const [rows, setRows] = useState<Row[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [confirm, setConfirm] = useState<NeedsConfirm | null>(null);
 
-  const run = async () => {
+  const run = async (confirmed = false) => {
     setBusy(true);
     setError('');
+    setConfirm(null);
     try {
       const known = categoryList(bankPrefs);
-      const res = await categorizeWithClaude(known, merchantGroups(txns, bankPrefs));
+      const res = await categorizeWithClaude(known, merchantGroups(txns, bankPrefs), confirmed);
       const seen = new Set<string>();
       const out: Row[] = [];
       for (const s of res.suggestions) {
@@ -39,7 +42,8 @@ export default function ClaudeCategorize({ txns, onDone }: { txns: BankTxn[]; on
       }
       setRows(out);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (e instanceof NeedsConfirm) setConfirm(e);
+      else setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -67,10 +71,11 @@ export default function ClaudeCategorize({ txns, onDone }: { txns: BankTxn[]; on
   if (!rows) {
     return (
       <div className="claude-sort">
-        <button type="button" className="ghost" disabled={busy || !txns.length} onClick={run}>
+        <button type="button" className="ghost" disabled={busy || !txns.length || !!confirm} onClick={() => run()}>
           {busy ? 'Claude is sorting…' : '✦ Sort with Claude'}
         </button>
         {!busy && <span className="muted small"> Suggests a category per merchant, and new categories where none fit. You choose what to keep.</span>}
+        {confirm && <CostConfirm need={confirm} onContinue={() => run(true)} onCancel={() => setConfirm(null)} />}
         {error && <p className="warn">{error}</p>}
       </div>
     );

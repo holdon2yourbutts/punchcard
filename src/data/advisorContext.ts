@@ -8,7 +8,8 @@ import { addDays, parseDate } from '../engine/dates';
 import type { DayEnv, Paycheck } from '../engine/period';
 import { payTypes } from '../engine/payTypes';
 import { rateOn, sortRates } from '../engine/rates';
-import { extraWork, forecastMonths } from '../engine/workPlan';
+import { upcomingDates } from '../engine/importantDates';
+import { extraWork, forecastMonths, type MonthForecast } from '../engine/workPlan';
 import type { useMoney } from './useMoney';
 
 const r = (n: number) => Math.round(n * 100) / 100;
@@ -79,6 +80,47 @@ function workContext(mp: ReturnType<typeof useMoney>, env: DayEnv, upcoming: Pay
   };
 }
 
+/**
+ * Birthdays, anniversaries and holidays coming in the next year, with how many paychecks land before each: the
+ * number of checks there are to save from.
+ */
+function importantDatesContext(mp: ReturnType<typeof useMoney>, budget: Budget, months: MonthForecast[]) {
+  const { today, monthChecks } = mp;
+  const landings = [...(monthChecks ?? []).filter((c) => c.payDate > today).map((c) => c.payDate), ...months.flatMap((m) => m.paychecks.map((p) => p.lands))];
+  const list = upcomingDates(budget.dates ?? [], today).map((u) => ({
+    name: u.date.name,
+    kind: u.date.kind,
+    on: u.on,
+    daysAway: u.daysAway,
+    usuallySpend: u.date.amount ?? null,
+    paychecksBefore: landings.filter((l) => l < u.on).length,
+  }));
+  return list.length
+    ? { note: 'Dates they plan spending around, next year of them. "paychecksBefore" counts paychecks landing before the date: what there is to save from.', list }
+    : 'None entered (they can add birthdays, anniversaries and holidays in Settings → Important dates).';
+}
+
+/**
+ * A smaller snapshot for choosing the day's suggested questions: balances, the next paychecks and bills, budgets,
+ * important dates and a few months of forecast (no transactions or hours).
+ */
+export function suggestionContext(...args: Parameters<typeof advisorContext>) {
+  const c = advisorContext(...args);
+  return {
+    payIs: c.payIs,
+    accounts: c.accounts,
+    safeToSpend: c.safeToSpend,
+    paychecks: c.paychecks.thisMonth,
+    monthlyPlan: c.monthlyPlan,
+    billsDue: c.billsDue,
+    setAsides: c.setAsides,
+    spendingThisMonth: c.spending ? { total: c.spending.thisMonthTotal, byCategory: c.spending.thisMonthSoFar, lastMonthTotal: c.spending.lastMonthTotal } : null,
+    importantDates: c.importantDates,
+    forecast: { note: c.forecast.note, months: c.forecast.months.slice(0, 6) },
+    goalsAndShifts: c.work.pickingUpWork,
+  };
+}
+
 export function advisorContext(
   mp: ReturnType<typeof useMoney>,
   budget: Budget,
@@ -89,13 +131,15 @@ export function advisorContext(
   const { today, checking, safe, status, plan, repeating, monthChecks, trendChecks, amountOf, valueOf } = mp;
   const bankOn = !!bank && !bank.revoked;
   const freq = (f: string) => (f === 'biweekly' ? 'every 2 weeks' : f);
+  const months = forecastMonths(work.env, budget, valueOf, today, FORECAST_MONTHS);
   const sources = [...CHECK_SOURCES.map((c) => ({ id: c.value as string, name: c.label as string })), ...budget.incomes.map((i) => ({ id: i.id, name: i.name || 'Income' }))];
   return {
     work: workContext(mp, work.env, work.upcoming),
     forecast: {
       note: `Each month ahead at base pay (the schedule and raises already entered, no overtime): its two paychecks${mp.takeHome ? ' after taxes' : ' (gross)'}, other income, the bills due that month, set-asides, and what's free. Spending on budgets comes out of "free".`,
-      months: forecastMonths(work.env, budget, valueOf, today, FORECAST_MONTHS),
+      months,
     },
+    importantDates: importantDatesContext(mp, budget, months),
     payIs: mp.takeHome ? 'take-home (after taxes and deductions)' : 'gross (taxes not set up in the app)',
     accounts: bankOn
       ? bank.accounts.map((a) => ({
