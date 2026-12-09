@@ -43,6 +43,8 @@ export interface BankPrefs extends CategoryChoices {
   checkingAccount: string | null;
   /** Charges you linked to bills, by transaction id. */
   billLinks: Record<string, BillLink>;
+  /** Monthly limits by spending category. */
+  budgets: Record<string, number>;
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;

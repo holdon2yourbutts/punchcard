@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { billsDue, cashFlowMonth, incomeDue, monthAfter, monthIncome, monthPlan, monthTitle, monthlyAmount, paycheckArrival, setPaid, type BillDue, type CheckAmount, type FlowRow } from '../engine/budget';
-import { billKey, matchBillsWithLinks, matchDeposits, projectBalance, spending, type Expected, type Match } from '../engine/bank';
-import { addDays, parseDate, ymd } from '../engine/dates';
+import { billKey, categoryList, matchBillsWithLinks, matchDeposits, NOT_SPENDING, projectBalance, spending, type Expected, type Match } from '../engine/bank';
+import { budgetStatus, safeToSpend, type Upcoming } from '../engine/spendPlan';
+import { addDays, daysInMonth, parseDate, ymd } from '../engine/dates';
 import { getPayPeriod, nextPaycheckPeriod, shiftPayPeriod } from '../engine/payPeriod';
 import TrendTiles from '../ui/TrendTiles';
 import type { Paycheck } from '../engine/period';
@@ -14,6 +15,7 @@ import { NextPaycheck } from './PayView';
 import MonthPicker from '../ui/MonthPicker';
 import MonthPlanCard from '../ui/MonthPlanCard';
 import SpendingCard from '../ui/SpendingCard';
+import SafeToSpendCard from '../ui/SafeToSpendCard';
 
 /** How far back bank transactions are matched to bills and deposits (SimpleFIN sends 60 days). */
 const MATCH_DAYS = 45;
@@ -27,7 +29,7 @@ const MONTHS = 12;
 const firstCheckPeriod = ([y, m]: [number, number]) => getPayPeriod(addDays(ymd(y, m, 1), -1)).start;
 
 export default function HomeView() {
-  const { env, tax, budget, saveBudget, bank, bankPrefs } = useUserData();
+  const { env, tax, budget, saveBudget, bank, bankPrefs, saveBankPrefs } = useUserData();
   const [error, setError] = useState('');
   const today = env.today;
   const [y, m] = parseDate(today);
@@ -89,7 +91,38 @@ export default function HomeView() {
       return m ? { ...r, amount: m.paid, estimate: r.amount } : r;
     });
   const balance = offset === 0 && checking ? projectBalance(checking.balance, rows, today, (r) => depositMatches.has(r.key), cleared) : null;
-  const spent = bankOn ? spending(bank.transactions, ymd(y, m, 1), today, new Set([...[...billMatches.values()].flatMap((x) => x.txns.map((t) => t.id)), ...Object.keys(bankPrefs.billLinks)]), bankPrefs) : null;
+  const notSpending = new Set([...[...billMatches.values()].flatMap((x) => x.txns.map((t) => t.id)), ...Object.keys(bankPrefs.billLinks)]);
+  const spent = bankOn ? spending(bank.transactions, ymd(y, m, 1), today, notSpending, bankPrefs) : null;
+  const categories = categoryList(bankPrefs);
+  const status = spent ? budgetStatus(spent, bankPrefs.budgets, today, categories) : null;
+  const lastMonthStart = ymd(...monthAfter(today, -1), 1);
+  const lastMonth = bankOn
+    ? Object.fromEntries(spending(bank.transactions, lastMonthStart, addDays(ymd(y, m, 1), -1), notSpending, bankPrefs).byCategory.map((c) => [c.category, c.amount]))
+    : {};
+
+  // ---- Safe to spend: checking, less what's spoken for before the next paycheck lands ----
+  let payPeriod = nextPaycheckPeriod(today);
+  let payday = paycheckArrival(payPeriod, budget.paycheckDayEarly);
+  if (payday < today || (payday === today && depositMatches.has(`pay${payday}`))) {
+    payPeriod = shiftPayPeriod(payPeriod, 1);
+    payday = paycheckArrival(payPeriod, budget.paycheckDayEarly);
+  }
+  const safe = checking && status
+    ? safeToSpend({
+        // A pending charge can be in the available balance before it's in the current one.
+        balance: Math.min(checking.balance, checking.available ?? checking.balance),
+        today,
+        payday,
+        bills: billsDue(budget.bills, ymd(y, m, 1), addDays(payday, -1), today)
+          .filter((b) => !(billMatches.has(billKey(b.bill.id, b.due)) || (b.paid && !(b.auto && b.due >= addDays(today, -3)))))
+          .map((b): Upcoming => ({ name: b.bill.name, date: b.due, amount: b.bill.amount })),
+        income: incomeDue(budget.incomes, today, addDays(payday, -1))
+          .filter((x) => !depositMatches.has(`i${x.income.id}${x.due}`))
+          .map((x): Upcoming => ({ name: x.income.name, date: x.date, amount: x.income.amount })),
+        budgetLeft: status.left,
+        budgeted: status.budgeted,
+      })
+    : null;
 
   // ---- Monthly plan: this month's two paychecks at scheduled (base) pay ----
   const valueOf = (gross: number, payDate: string) => (t ? paycheckTaxes(gross, t, { year: parseDate(payDate)[0] }).net : gross);
@@ -105,6 +138,8 @@ export default function HomeView() {
   return (
     <>
       <NextPaycheck />
+
+      {safe && checking && <SafeToSpendCard s={safe} accountName={checking.name} hasBudgets={!!status?.budgeted} />}
 
       <section className="card">
         <h2>{monthName} income</h2>
@@ -135,7 +170,17 @@ export default function HomeView() {
 
       {plan && <MonthPlanCard plan={plan} extra={extraPay} takeHome={!!t} />}
 
-      {spent && <SpendingCard s={spent} monthName={monthName} />}
+      {status && (
+        <SpendingCard
+          status={status}
+          monthName={monthName}
+          monthDone={parseDate(today)[2] / daysInMonth(y, m)}
+          categories={categories.filter((c) => c !== NOT_SPENDING)}
+          budgets={bankPrefs.budgets}
+          lastMonth={lastMonth}
+          onSave={(budgets) => saveBankPrefs({ ...bankPrefs, budgets })}
+        />
+      )}
 
       <section className="card">
         <h2>Last {TREND_CHECKS} paychecks</h2>

@@ -231,7 +231,7 @@ const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'Ju
 /** The month `offset` months after today's (0 = this month), as [year, month]. */
 export function monthAfter(today: string, offset: number): [number, number] {
   const [ty, tm] = parseDate(today);
-  return [ty + Math.floor((tm - 1 + offset) / 12), ((tm - 1 + offset) % 12) + 1];
+  return [ty + Math.floor((tm - 1 + offset) / 12), ((((tm - 1 + offset) % 12) + 12) % 12) + 1];
 }
 
 /** "Rest of December" for this month, "January 2027" for a later one (the year only when it differs). */

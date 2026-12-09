@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arrivalDate, billsDue, paycheckArrival, cashFlow, cashFlowMonth, EMPTY_BUDGET, monthIncome, monthPlan, incomeDue, monthlyAmount, nextOccurrence, occurrences, setPaid, type Bill, type Income, type Recurrence } from './budget';
+import { arrivalDate, billsDue, paycheckArrival, cashFlow, cashFlowMonth, EMPTY_BUDGET, monthAfter, monthIncome, monthPlan, incomeDue, monthlyAmount, nextOccurrence, occurrences, setPaid, type Bill, type Income, type Recurrence } from './budget';
 
 const rec = (frequency: Recurrence['frequency'], start: string, end: string | null = null): Recurrence => ({ frequency, start, end });
 const dates = (r: Recurrence, from: string, to: string, early = false) => occurrences(r, from, to, early).map((o) => o.date);
@@ -185,5 +185,13 @@ describe('monthPlan', () => {
     expect(p.bills).toBe(2460);
     expect(p.setAsideTotal).toBe(200);
     expect(p.free).toBe(4240);
+  });
+});
+
+describe('monthAfter', () => {
+  it('steps back across a year end', () => {
+    expect(monthAfter('2027-01-15', -1)).toEqual([2026, 12]);
+    expect(monthAfter('2026-12-15', 1)).toEqual([2027, 1]);
+    expect(monthAfter('2026-03-15', -14)).toEqual([2025, 1]);
   });
 });
