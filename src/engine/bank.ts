@@ -45,6 +45,8 @@ export interface BankPrefs extends CategoryChoices {
   billLinks: Record<string, BillLink>;
   /** Monthly limits by spending category. */
   budgets: Record<string, number>;
+  /** Repeating charges you said aren't bills, by merchant keyword. */
+  ignoredRecurring: string[];
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100;

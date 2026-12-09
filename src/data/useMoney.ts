@@ -1,0 +1,107 @@
+// This month's money picture, shared by Home and Budget: paychecks as they land, bank matches (cleared bills,
+// landed deposits), spending against budgets, safe to spend, the monthly plan, and repeating charges.
+import { billsDue, incomeDue, monthAfter, monthPlan, paycheckArrival, type CheckAmount } from '../engine/budget';
+import { billKey, categoryList, matchBillsWithLinks, matchDeposits, spending, type Expected, type Match } from '../engine/bank';
+import { budgetStatus, safeToSpend, type Upcoming } from '../engine/spendPlan';
+import { findRecurring } from '../engine/recurring';
+import { addDays, parseDate, ymd } from '../engine/dates';
+import { getPayPeriod, nextPaycheckPeriod, shiftPayPeriod } from '../engine/payPeriod';
+import type { Paycheck } from '../engine/period';
+import { paycheckTaxes, takeHomeSettings } from '../engine/taxes';
+import { usePaychecks } from './usePaychecks';
+import { useUserData } from './userData';
+
+/** How far back bank transactions are matched to bills and deposits (SimpleFIN sends 60 days). */
+const MATCH_DAYS = 45;
+/** Paychecks in Home's trend tiles (also matched to deposits). */
+export const TREND_CHECKS = 6;
+
+/** A month's two paychecks: the 16th–end of the month before (paid ~the 5th) and the 1st–15th (paid ~the 20th). */
+export const firstCheckPeriod = ([y, m]: [number, number]) => getPayPeriod(addDays(ymd(y, m, 1), -1)).start;
+
+export function useMoney() {
+  const { env, tax, budget, bank, bankPrefs } = useUserData();
+  const today = env.today;
+  const [y, m] = parseDate(today);
+  const { paychecks: monthChecks } = usePaychecks(firstCheckPeriod([y, m]), 2);
+  const { paychecks: trendChecks } = usePaychecks(shiftPayPeriod(nextPaycheckPeriod(today), -TREND_CHECKS).start, TREND_CHECKS);
+  const t = takeHomeSettings(tax);
+  const amountOf = (c: Paycheck): CheckAmount => ({
+    payDate: paycheckArrival(c.period, budget.paycheckDayEarly),
+    amount: t ? paycheckTaxes(c.summary.gross, t, { year: parseDate(c.payDate)[0] }).net : c.summary.gross,
+    label: t ? 'Paycheck (take-home)' : 'Paycheck (gross)',
+  });
+  const monthName = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'long' });
+
+  // ---- Bank: cleared bills and landed deposits ----
+  const bankOn = !!bank && !bank.revoked;
+  const txns = bankOn ? bank.transactions.filter((x) => !x.pending || x.amount < 0) : [];
+  const checking = bankOn ? bank.accounts.find((a) => a.id === bankPrefs.checkingAccount) : undefined;
+  const recent = addDays(today, -MATCH_DAYS);
+  const billMatches: Map<string, Match> = bankOn
+    ? matchBillsWithLinks(
+        billsDue(budget.bills, recent, addDays(today, 7)).map((b): Expected => ({ key: billKey(b.bill.id, b.due), name: b.bill.name, date: b.due, amount: b.bill.amount })),
+        txns,
+        bankPrefs.billLinks,
+      )
+    : new Map();
+  const knownChecks = [...(trendChecks ?? []), ...(monthChecks ?? [])].filter((c, i, all) => all.findIndex((x) => x.period.start === c.period.start) === i);
+  const depositMatches: Map<string, Match> = bankOn
+    ? matchDeposits(
+        [
+          ...knownChecks.map(amountOf).filter((c) => c.payDate >= recent && c.payDate <= addDays(today, 4)).map((c): Expected => ({ key: `pay${c.payDate}`, name: 'Paycheck', date: c.payDate, amount: c.amount })),
+          ...incomeDue(budget.incomes, recent, addDays(today, 4)).map((x): Expected => ({ key: `i${x.income.id}${x.due}`, name: x.income.name, date: x.date, amount: x.income.amount })),
+        ],
+        txns,
+      )
+    : new Map();
+
+  // ---- Spending against budgets ----
+  const notSpending = new Set([...[...billMatches.values()].flatMap((x) => x.txns.map((tx) => tx.id)), ...Object.keys(bankPrefs.billLinks)]);
+  const spent = bankOn ? spending(bank.transactions, ymd(y, m, 1), today, notSpending, bankPrefs) : null;
+  const categories = categoryList(bankPrefs);
+  const status = spent ? budgetStatus(spent, bankPrefs.budgets, today, categories) : null;
+  const lastMonth: Record<string, number> = bankOn
+    ? Object.fromEntries(spending(bank.transactions, ymd(...monthAfter(today, -1), 1), addDays(ymd(y, m, 1), -1), notSpending, bankPrefs).byCategory.map((c) => [c.category, c.amount]))
+    : {};
+  const repeating = bankOn ? findRecurring(bank.transactions, budget.bills, bankPrefs.billLinks, today, bankPrefs.ignoredRecurring) : [];
+
+  // ---- Safe to spend: checking, less what's spoken for before the next paycheck lands ----
+  let payPeriod = nextPaycheckPeriod(today);
+  let payday = paycheckArrival(payPeriod, budget.paycheckDayEarly);
+  if (payday < today || (payday === today && depositMatches.has(`pay${payday}`))) {
+    payPeriod = shiftPayPeriod(payPeriod, 1);
+    payday = paycheckArrival(payPeriod, budget.paycheckDayEarly);
+  }
+  const safe = checking && status
+    ? safeToSpend({
+        // A pending charge can be in the available balance before it's in the current one.
+        balance: Math.min(checking.balance, checking.available ?? checking.balance),
+        today,
+        payday,
+        bills: billsDue(budget.bills, ymd(y, m, 1), addDays(payday, -1), today)
+          .filter((b) => !(billMatches.has(billKey(b.bill.id, b.due)) || (b.paid && !(b.auto && b.due >= addDays(today, -3)))))
+          .map((b): Upcoming => ({ name: b.bill.name, date: b.due, amount: b.bill.amount })),
+        income: incomeDue(budget.incomes, today, addDays(payday, -1))
+          .filter((x) => !depositMatches.has(`i${x.income.id}${x.due}`))
+          .map((x): Upcoming => ({ name: x.income.name, date: x.date, amount: x.income.amount })),
+        budgetLeft: status.left,
+        budgeted: status.budgeted,
+      })
+    : null;
+
+  // ---- Monthly plan: this month's two paychecks at scheduled (base) pay ----
+  const valueOf = (gross: number, payDate: string) => (t ? paycheckTaxes(gross, t, { year: parseDate(payDate)[0] }).net : gross);
+  const [check1, check2] = monthChecks ?? [];
+  const plan = check1 && check2 && (budget.bills.length || budget.incomes.length || budget.setAsides?.length)
+    ? monthPlan(budget, { check1: valueOf(check1.summary.scheduledGross, check1.payDate), check2: valueOf(check2.summary.scheduledGross, check2.payDate) })
+    : null;
+  const extraPay = (monthChecks ?? []).reduce((s, c) => s + valueOf(c.summary.gross, c.payDate) - valueOf(c.summary.scheduledGross, c.payDate), 0);
+
+  return {
+    today, y, m, monthName, takeHome: !!t, amountOf, monthChecks, trendChecks,
+    bankOn, checking, billMatches, depositMatches,
+    spent, categories, status, lastMonth, repeating, safe,
+    plan, extraPay,
+  };
+}

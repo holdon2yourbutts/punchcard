@@ -274,6 +274,7 @@ export function watchBankPrefs(uid: string, onData: (p: BankPrefs) => void, onEr
             (e): e is [string, BillLink] => typeof e[1]?.bill === 'string' && isDate(e[1]?.due),
           ).map(([id, l]) => [id, { bill: l.bill, due: l.due }]),
         ),
+        ignoredRecurring: arr<unknown>(d?.ignoredRecurring).filter((c): c is string => typeof c === 'string' && !!c),
         budgets: Object.fromEntries(
           Object.entries((d?.budgets ?? {}) as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]) && e[1] > 0),
         ),
