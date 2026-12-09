@@ -1,23 +1,105 @@
 // The snapshot of someone's money that the budgeting advisor reads: built from what the app already works out,
-// rounded and labelled so Claude doesn't have to reconstruct anything. No account numbers or transaction ids.
-import { billsDue, monthlyAmount, type Budget } from '../engine/budget';
+// rounded and labelled so Claude doesn't have to reconstruct anything, plus recent transactions. No account numbers
+// (scrubbed from descriptions and account names) or transaction ids.
+import { billsDue, CHECK_SOURCES, monthlyAmount, type Budget } from '../engine/budget';
 import { billKey, NOT_SPENDING, type BankPrefs, type BankSnapshot } from '../engine/bank';
-import { addDays } from '../engine/dates';
+import { scrubNumbers, transactionLines, TXN_DAYS } from '../engine/claudeData';
+import { addDays, parseDate } from '../engine/dates';
+import type { DayEnv, Paycheck } from '../engine/period';
+import { payTypes } from '../engine/payTypes';
+import { rateOn, sortRates } from '../engine/rates';
+import { extraWork, forecastMonths } from '../engine/workPlan';
 import type { useMoney } from './useMoney';
 
 const r = (n: number) => Math.round(n * 100) / 100;
 /** How far ahead bills are listed. */
 const BILL_DAYS = 60;
+/** Months of base pay and bills forecast ahead (enough for "by next November" and then some). */
+const FORECAST_MONTHS = 24;
+/** Days of upcoming shifts listed. */
+const SHIFT_DAYS = 14;
 
-export function advisorContext(mp: ReturnType<typeof useMoney>, budget: Budget, bank: BankSnapshot | null, prefs: BankPrefs) {
+const DAY_TYPE: Record<string, string> = { workday: 'workday', dayOff1: '1st day off', dayOff2: '2nd day off' };
+const weekday = (date: string) => {
+  const [y, m, d] = parseDate(date);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short' });
+};
+
+/** Hours and pay by type for a paycheck, like the stub's totals. */
+function hoursOf(c: Paycheck) {
+  const t = payTypes(c.summary);
+  return {
+    paidHours: c.summary.paidHours,
+    overtimeHours: c.summary.otHours,
+    grossByType: { straight: r(t.straight), overtime: r(t.ot), doubleTime: r(t.dt), otherPaidTimeAndPremiums: r(t.other) },
+    ...(c.summary.unloggedDates.length ? { workdaysNotLoggedYet: c.summary.unloggedDates.length } : {}),
+  };
+}
+
+/** "2026-12-12 Sat 1st day off + VOT 08:00-16:30 → 8h (8h OT) planned" */
+function dayLine(d: Paycheck['days'][number]): string {
+  const shift = d.input.schedule ? ` ${d.input.schedule.start}-${d.input.schedule.end}` : '';
+  const logged = d.input.entries.map((e) => (e.start ? `${e.code} ${e.start}-${e.end}` : `${e.code} ${e.hours ?? ''}h`.trim()));
+  const ot = d.result.otMinutes ? ` (${r(d.result.otMinutes / 60)}h OT)` : '';
+  const hours = d.result.paidHours ? ` → ${r(d.result.paidHours)}h${ot}` : '';
+  return `${d.date} ${weekday(d.date)} ${DAY_TYPE[d.input.dayType] ?? d.input.dayType}${shift}${logged.length ? ` + ${logged.join(', ')}` : ''}${hours}${d.projected ? ' planned' : ''}`;
+}
+
+/** The pay side: hours, upcoming shifts, what extra work is worth, rates and pay rules. */
+function workContext(mp: ReturnType<typeof useMoney>, env: DayEnv, upcoming: Paycheck[] | null) {
+  const { today, monthChecks, trendChecks, valueOf } = mp;
+  const x = extraWork(env, today);
+  // Take-home on top of a base check: what the extra pay adds after taxes at their bracket.
+  const base = monthChecks?.[1] ?? monthChecks?.[0];
+  const net = (gross: number | null) =>
+    gross === null || !base ? null : r(valueOf(base.summary.scheduledGross + gross, base.payDate) - valueOf(base.summary.scheduledGross, base.payDate));
+  const checks = [...(trendChecks ?? []), ...(monthChecks ?? [])]
+    .filter((c, i, all) => all.findIndex((y) => y.period.start === c.period.start) === i)
+    .sort((a, b) => a.period.start.localeCompare(b.period.start));
+  return {
+    note: 'Overtime is voluntary pickups (VOT) or mandatory (MOT). Plans should be built on base pay; overtime is how they can close a gap.',
+    baseRateNow: rateOn(env.rates, today),
+    rateChangesAhead: sortRates(env.rates).filter((c) => c.from > today).map((c) => ({ from: c.from, rate: c.rate })),
+    payRules: env.ctx.rules.filter((p) => p.enabled).map((p) => p.name),
+    pickingUpWork: x
+      ? {
+          usualShift: `${x.shift.start}-${x.shift.end} (${x.shift.hours}h with lunch unpaid)`,
+          oneOvertimeHour: { gross: x.otHourGross, takeHome: net(x.otHourGross) },
+          shiftOn1stDayOff: { paidHours: x.firstDayOffPaidHours, gross: x.firstDayOffShiftGross, takeHome: net(x.firstDayOffShiftGross) },
+          shiftsOnBothDaysOff: x.bothDaysOffGross === null ? null : { gross: x.bothDaysOffGross, takeHome: net(x.bothDaysOffGross), why: 'the 2nd day off pays double time after 4+ OT hours on the 1st' },
+          example: x.example,
+          takeHomeNote: mp.takeHome ? 'Take-home figures are on top of a base paycheck, after the extra taxes.' : 'Taxes not set up in the app: "takeHome" figures are gross.',
+        }
+      : 'No schedule set up in the app',
+    paychecksHours: checks.map((c) => ({ payDate: c.payDate, period: `${c.period.start} to ${c.period.end}`, status: c.payDate < today ? 'paid' : 'in progress or upcoming', ...hoursOf(c) })),
+    nextDays: (upcoming ?? [])
+      .flatMap((c) => c.days)
+      .filter((d) => d.date >= today && d.date < addDays(today, SHIFT_DAYS))
+      .map(dayLine),
+  };
+}
+
+export function advisorContext(
+  mp: ReturnType<typeof useMoney>,
+  budget: Budget,
+  bank: BankSnapshot | null,
+  prefs: BankPrefs,
+  work: { env: DayEnv; upcoming: Paycheck[] | null },
+) {
   const { today, checking, safe, status, plan, repeating, monthChecks, trendChecks, amountOf, valueOf } = mp;
   const bankOn = !!bank && !bank.revoked;
   const freq = (f: string) => (f === 'biweekly' ? 'every 2 weeks' : f);
+  const sources = [...CHECK_SOURCES.map((c) => ({ id: c.value as string, name: c.label as string })), ...budget.incomes.map((i) => ({ id: i.id, name: i.name || 'Income' }))];
   return {
+    work: workContext(mp, work.env, work.upcoming),
+    forecast: {
+      note: `Each month ahead at base pay (the schedule and raises already entered, no overtime): its two paychecks${mp.takeHome ? ' after taxes' : ' (gross)'}, other income, the bills due that month, set-asides, and what's free. Spending on budgets comes out of "free".`,
+      months: forecastMonths(work.env, budget, valueOf, today, FORECAST_MONTHS),
+    },
     payIs: mp.takeHome ? 'take-home (after taxes and deductions)' : 'gross (taxes not set up in the app)',
     accounts: bankOn
       ? bank.accounts.map((a) => ({
-          name: a.name,
+          name: scrubNumbers(a.name),
           ...(a.id === checking?.id ? { role: 'checking (bills and spending)' } : {}),
           balance: r(a.balance),
           ...(a.available !== null && a.available !== a.balance ? { available: r(a.available) } : {}),
@@ -48,14 +130,31 @@ export function advisorContext(mp: ReturnType<typeof useMoney>, budget: Budget, 
     monthlyPlan: plan
       ? {
           baseIncomePerMonth: plan.baseIncome,
-          byPaycheck: plan.buckets.filter((b) => b.income > 0 || b.bills.length).map((b) => ({ source: b.label, income: b.income, billsPaidFromIt: b.billTotal, left: b.left })),
+          byPaycheck: plan.buckets.filter((b) => b.income > 0 || b.bills.length).map((b) => ({ source: `${b.source} (${b.label})`, income: b.income, billsPaidFromIt: b.billTotal, left: b.left })),
+          billsNotAssigned: plan.unassigned.map((l) => l.name),
           billsPerMonth: plan.bills,
           setAsidesPerMonth: plan.setAsideTotal,
           freePerMonth: plan.free,
           overtimeExtraThisMonth: r(mp.extraPay),
         }
       : null,
-    bills: budget.bills.map((b) => ({ name: b.name, amount: r(b.amount), often: freq(b.recurrence.frequency), perMonth: r(monthlyAmount(b.amount, b.recurrence.frequency)), ...(b.autopay ? { autopay: true } : {}) })),
+    moneySources: {
+      note: 'Where a bill can be paid from (the "id" goes in billPlan.from).',
+      list: sources,
+    },
+    bills: budget.bills.map((b) => {
+      const from = sources.find((s) => s.id === b.from);
+      return {
+        id: b.id,
+        name: b.name,
+        amount: r(b.amount),
+        often: freq(b.recurrence.frequency),
+        perMonth: r(monthlyAmount(b.amount, b.recurrence.frequency)),
+        nextDue: billsDue([b], today, addDays(today, 400))[0]?.due ?? null,
+        paidFrom: from ? `${from.id} (${from.name})` : 'not assigned',
+        ...(b.autopay ? { autopay: true } : {}),
+      };
+    }),
     billsDue: billsDue(budget.bills, addDays(today, -7), addDays(today, BILL_DAYS), today).map((b) => ({
       name: b.bill.name,
       due: b.due,
@@ -76,5 +175,12 @@ export function advisorContext(mp: ReturnType<typeof useMoney>, budget: Budget, 
     categories: mp.categories.filter((c) => c !== NOT_SPENDING),
     budgets: prefs.budgets,
     repeatingChargesNotYetBills: repeating.map((x) => ({ name: x.name, perMonth: x.amount })),
+    transactions: bankOn
+      ? {
+          format: 'date [pending] amount (negative = money out) category | description | account. Account and card numbers are blanked out as ••••.',
+          since: addDays(today, -TXN_DAYS),
+          lines: transactionLines(bank.transactions, bank.accounts, prefs, addDays(today, -TXN_DAYS)),
+        }
+      : null,
   };
 }

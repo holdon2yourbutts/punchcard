@@ -227,36 +227,54 @@ const ADVISOR_SCHEMA = {
             by: { type: 'string', format: 'date' },
             perPaycheck: { type: 'number' },
             monthly: { type: 'number', description: 'perPaycheck × 2: what to set aside each month.' },
+            extraShiftsPerMonth: { type: 'number', description: 'Extra shifts a month the plan relies on picking up (0 when it fits in base pay).' },
           },
-          required: ['name', 'target', 'by', 'perPaycheck', 'monthly'],
+          required: ['name', 'target', 'by', 'perPaycheck', 'monthly', 'extraShiftsPerMonth'],
           additionalProperties: false,
         },
       ],
     },
+    billPlan: {
+      type: 'array',
+      description: 'Only when proposing which money pays which bills: every bill whose source should change (or be set). Otherwise empty.',
+      items: {
+        type: 'object',
+        properties: {
+          billId: { type: 'string', description: 'The bill’s id from "bills".' },
+          from: { type: 'string', description: 'A source id from "moneySources" (check1, check2, or an income id).' },
+        },
+        required: ['billId', 'from'],
+        additionalProperties: false,
+      },
+    },
   },
-  required: ['reply', 'budgets', 'goal'],
+  required: ['reply', 'budgets', 'goal', 'billPlan'],
   additionalProperties: false,
 };
 
 const ADVISOR_SYSTEM = `You are the budgeting advisor inside Punchcard, a pay and budget app used by one person. The app computed the snapshot of their finances below from their bank, bills and pay schedule; treat it as the truth and don't invent figures. If something you need isn't in it, say what's missing or ask.
 
-How their money works: paychecks land twice a month (around the 5th and the 20th). Base pay is dependable; overtime varies, so build plans on base pay and treat overtime as extra. "Safe to spend" is checking minus bills due before the next payday minus what their budgets still need until then.
+How their money works: paychecks land twice a month (around the 5th and the 20th) for hourly work on a rotating schedule. Base pay is dependable; overtime varies, so build plans on base pay and treat overtime as extra, or as a deliberate choice to reach a goal faster. "Safe to spend" is checking minus bills due before the next payday minus what their budgets still need until then.
 
 What to do:
 - Give concrete numbers: dollar amounts, dates, how much per paycheck. Show the arithmetic briefly when it matters.
 - Check plans against reality: bills, upcoming paychecks, recent spending by category and the checking balance. Never suggest a plan that would leave bills unpaid or push checking below zero.
 - When a goal isn't realistic, say so plainly and propose the closest realistic version: a smaller amount, a later date, or specific cuts in named categories with amounts drawn from their actual spending.
+- For a goal with a date ("$2,000 by November 2027"), use "forecast": count the paychecks until the date, check what's free each month after bills (watch for months with big yearly bills) and after their usual spending, and work out the set-aside per paycheck. If base pay can't cover it comfortably, close the gap with overtime from "work.pickingUpWork": say how many extra shifts a month (or OT hours) it takes, using the take-home figures, and mention that picking up both days off pays more when that's true. Offer a mix (some cuts, some overtime) when that's gentler. Their hours history in "work.paychecksHours" shows how much overtime they usually work; don't plan on much more than they've done unless they say they want to.
+- "work.nextDays" lists their shifts for the next two weeks, so you can point at specific days off to pick up.
+- Paying bills from paychecks: each bill has a "nextDue" date and "paidFrom" (check1 = the paycheck around the 5th, check2 = around the 20th, or an other-income id); "forecast.months[].paychecks" gives the exact dates each check lands. A bill should come out of the most recent paycheck that lands before it's due, so the money is there in time: a bill due the 1st–4th comes from the previous month's 20th check, one due between the 5th and 19th from the 5th check, one due the 20th or later from the 20th check. Then balance the two: if one paycheck carries much more than the other, move bills whose due dates allow it, or say how much to hold back from the lighter check for the heavier one. When a bill comes due before the check that should cover it lands (e.g. rent on the 1st paid from the 20th check), say how much to keep in checking from that check. For "how much should I save for next month's bills", add up next month's bills by which check covers them, and point out any month in the forecast with a large yearly bill to start saving for early (amount ÷ paychecks until then).
+- The snapshot includes their recent transactions (about 90 days, one per line). Use them to answer specific questions (what they spent at a place, what a charge was, how often they eat out) and to point at real merchants when suggesting cuts. Totals by category are already worked out in "spending": use those rather than adding up lines yourself. Card and account numbers are blanked out; don't ask for them.
 - When drafting budgets, base them on their recent spending, trim where there's room, and make sure budgets + bills + set-asides fit in base take-home pay. Use their category names; you may add a new one if it clearly helps.
 - You're not a licensed financial advisor. For investing, debt or tax choices beyond budgeting, give general guidance and suggest a professional when the stakes are high. Don't add disclaimers to ordinary budgeting answers.
 
 Style: written for a phone. Plain text, short paragraphs or "- " bullets, no tables or headings, usually under 200 words. Warm and direct.
 
-Fill budgets only when proposing category limits (the complete set), and goal only when proposing a savings plan they could adopt as a monthly set-aside; otherwise leave budgets empty and goal null. The reply should describe any proposal, since the app shows the numbers with an Apply button.`;
+Fill budgets only when proposing category limits (the complete set), goal only when proposing a savings plan they could adopt as a monthly set-aside (a fund for a big yearly bill counts), and billPlan only when proposing which paycheck pays which bills (just the bills that change); otherwise leave budgets and billPlan empty and goal null. The reply should describe any proposal, since the app shows the numbers with an Apply button.`;
 
 export const aiAdvisor = onCall({ secrets: [anthropicKey], timeoutSeconds: 300, memory: '512MiB' }, async (req) => {
   const uid = requireUser(req);
   const d = req.data ?? {};
-  const context = str(typeof d.context === 'string' ? d.context : JSON.stringify(d.context ?? {}), 40000);
+  const context = str(typeof d.context === 'string' ? d.context : JSON.stringify(d.context ?? {}), 150000);
   const raw = (Array.isArray(d.messages) ? d.messages : []).slice(-30);
   const messages = raw
     .map((m) => ({ role: m?.role === 'assistant' ? 'assistant' : 'user', content: str(m?.text, 4000).trim() }))

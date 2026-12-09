@@ -17,6 +17,7 @@ import PaycheckSettingsView from './views/PaycheckSettingsView';
 import BankSettingsView from './views/BankSettingsView';
 import TransactionsView from './views/TransactionsView';
 import BudgetView from './views/BudgetView';
+import ErrorBoundary from './ui/ErrorBoundary';
 import './App.css';
 
 export default function App() {
@@ -47,6 +48,8 @@ const PAGES: { view: Route['view']; label: string }[] = [
   { view: 'schedules', label: 'Schedules' },
   { view: 'settings', label: 'Settings' },
 ];
+
+const current = (route: Route) => PAGES.find((p) => p.view === route.view)?.label ?? 'This page';
 
 function Screen({ route }: { route: Route }) {
   switch (route.view) {
@@ -120,7 +123,9 @@ function Shell() {
       </header>
       {/* key: a different user gets fresh state with none of the previous user's data */}
       <UserDataProvider key={user.uid} uid={user.uid}>
-        <Screen route={route} />
+        <ErrorBoundary key={route.view} name={current(route)}>
+          <Screen route={route} />
+        </ErrorBoundary>
       </UserDataProvider>
     </main>
   );

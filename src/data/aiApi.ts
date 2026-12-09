@@ -17,12 +17,16 @@ export interface AdvisorGoal {
   by: string;
   perPaycheck: number;
   monthly: number;
+  /** Extra shifts a month the plan counts on picking up (0 or missing: fits in base pay). */
+  extraShiftsPerMonth?: number;
 }
 
 export interface AdvisorAnswer {
   reply: string;
   budgets: { category: string; amount: number }[];
   goal: AdvisorGoal | null;
+  /** Which money should pay which bills: 'check1', 'check2', or an income id. */
+  billPlan: { billId: string; from: string }[];
 }
 
 export interface ChatTurn {

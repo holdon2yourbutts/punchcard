@@ -6,6 +6,7 @@ import { daysInMonth } from '../engine/dates';
 import { billFromRecurring, type Recurring } from '../engine/recurring';
 import MonthPlanCard from '../ui/MonthPlanCard';
 import AdvisorCard from '../ui/AdvisorCard';
+import ErrorBoundary from '../ui/ErrorBoundary';
 import RepeatingCard from '../ui/RepeatingCard';
 import SafeToSpendCard from '../ui/SafeToSpendCard';
 import SpendingCard from '../ui/SpendingCard';
@@ -15,7 +16,7 @@ const newId = () => (crypto.randomUUID?.() ?? String(Date.now() + Math.random())
 
 /** Budgeting in one place: safe to spend, spending against budgets, the monthly plan, repeating charges. */
 export default function BudgetView() {
-  const { budget, saveBudget, bank, bankPrefs, saveBankPrefs } = useUserData();
+  const { uid, budget, saveBudget, bank, bankPrefs, saveBankPrefs } = useUserData();
   const mp = useMoney();
   const { today, y, m, safe, checking, status, plan, repeating } = mp;
   const [message, setMessage] = useState('');
@@ -45,7 +46,21 @@ export default function BudgetView() {
       {bankOn && !checking && (
         <p className="muted small">Pick your checking account in <a href={href({ view: 'settings' })}>Settings</a> to see what's safe to spend.</p>
       )}
-      {bankOn && <AdvisorCard mp={mp} />}
+      {bankOn && (
+        <ErrorBoundary
+          name="Ask Claude"
+          resetLabel="Clear the conversation"
+          onReset={() => {
+            try {
+              localStorage.removeItem(`punchcard.advisor.${uid}`);
+            } catch {
+              /* nothing saved */
+            }
+          }}
+        >
+          <AdvisorCard mp={mp} />
+        </ErrorBoundary>
+      )}
       {safe && checking && <SafeToSpendCard s={safe} accountName={checking.name} hasBudgets={!!status?.budgeted} />}
       {status && (
         <SpendingCard
