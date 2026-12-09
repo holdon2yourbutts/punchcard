@@ -1,6 +1,7 @@
 import type { MonthPlan } from '../engine/budget';
 import { money } from './format';
 import { href } from './route';
+import Fold from './Fold';
 
 const names = (xs: { name: string }[]) => xs.map((x) => x.name || 'Unnamed').join(', ');
 
@@ -13,8 +14,7 @@ export default function MonthPlanCard({ plan, extra, takeHome }: { plan: MonthPl
   const shown = plan.buckets.filter((b) => b.income > 0 || b.bills.length);
   const assigned = plan.buckets.some((b) => b.bills.length);
   return (
-    <section className="card">
-      <h2>Monthly plan</h2>
+    <Fold card title="Monthly plan" summary={`${money(plan.free)} free each month`} open remember="budget.plan">
       <p className={`gross${plan.free < 0 ? ' down' : ''}`}>{money(plan.free)}</p>
       <p className="muted small">
         Free each month to spend or invest, at base pay ({takeHome ? 'take-home' : 'gross'}, no overtime), after bills
@@ -70,6 +70,6 @@ export default function MonthPlanCard({ plan, extra, takeHome }: { plan: MonthPl
         Monthly amounts: a yearly bill counts as 1/12 a month.{' '}
         {!assigned ? <>Pick what pays each bill in <a href={href({ view: 'bills' })}>Bills &amp; Income</a> to split this up.</> : <a href={href({ view: 'bills' })}>Edit</a>}
       </p>
-    </section>
+    </Fold>
   );
 }

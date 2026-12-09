@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignCategory, billKey, categorize, categoryList, categoryOf, hasKeyword, keywordChoices, matchBills, matchBillsWithLinks, matchDeposits, nameMatches, nearestDue, NO_CHOICES, NOT_SPENDING, projectBalance, recentActuals, spending, suggestedWords, suggestKeyword, withKeyword, type BankTxn } from './bank';
+import { assignCategory, billKey, dedupeTxns, categorize, categoryList, categoryOf, hasKeyword, keywordChoices, matchBills, matchBillsWithLinks, matchDeposits, nameMatches, nearestDue, NO_CHOICES, NOT_SPENDING, projectBalance, recentActuals, spending, suggestedWords, suggestKeyword, withKeyword, type BankTxn } from './bank';
 import type { FlowRow } from './budget';
 
 let n = 0;
@@ -242,5 +242,40 @@ describe('applying to transactions with a keyword', () => {
     expect([a, b, c].map((t) => categoryOf(t, ch).category)).toEqual(['Takeout', 'Takeout', 'Takeout']);
     expect(categoryOf(tx('2027-01-03', -20, 'DOORDASH*SUSHI'), ch).category).toBe('Takeout');
     expect(categoryOf(other, ch).source).toBe('guess');
+  });
+});
+
+describe('dedupeTxns', () => {
+  const acct = (id: string, name = 'Checking', institution = 'Bank') => ({ id, name, institution, currency: 'USD', balance: 0, available: null, balanceDate: 0 });
+
+  it('drops a pending charge once it posts under a new id', () => {
+    const txns = [
+      tx('2026-12-07', -12.5, 'STARBUCKS STORE 0921'),
+      tx('2026-12-05', -12.5, 'PENDING STARBUCKS', { pending: true }),
+      tx('2026-12-06', -30, 'SHELL OIL', { pending: true }),
+    ];
+    expect(dedupeTxns(txns, [acct('chk')]).map((t) => t.description)).toEqual(['STARBUCKS STORE 0921', 'SHELL OIL']);
+  });
+
+  it('keeps two real identical charges, and a pending one with no posted match', () => {
+    const txns = [tx('2026-12-07', -5, 'COFFEE CART'), tx('2026-12-07', -5, 'COFFEE CART'), tx('2026-12-07', -5, 'COFFEE CART', { pending: true })];
+    // One posted copy covers the pending one; both posted stay.
+    expect(dedupeTxns(txns, [acct('chk')])).toHaveLength(2);
+  });
+
+  it('drops the same id repeated in an account', () => {
+    const a = tx('2026-12-07', -20, 'TARGET');
+    expect(dedupeTxns([a, { ...a }], [acct('chk')])).toHaveLength(1);
+  });
+
+  it('drops transactions from the same account linked twice', () => {
+    const txns = [
+      tx('2026-12-07', -20, 'TARGET', { account: 'a1' }),
+      tx('2026-12-07', -20, 'TARGET', { account: 'a2' }),
+      tx('2026-12-08', -9, 'ONLY IN THE SECOND LINK', { account: 'a2' }),
+      tx('2026-12-07', -20, 'TARGET', { account: 'sav' }),
+    ];
+    const out = dedupeTxns(txns, [acct('a1'), acct('a2'), acct('sav', 'Savings')]);
+    expect(out.map((t) => `${t.account} ${t.description}`)).toEqual(['a1 TARGET', 'a2 ONLY IN THE SECOND LINK', 'sav TARGET']);
   });
 });

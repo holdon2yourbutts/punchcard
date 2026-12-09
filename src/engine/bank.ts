@@ -393,3 +393,75 @@ export function projectBalance(start: number, rows: FlowRow[], today: string, ar
   }
   return { start, points, low, end: balance };
 }
+
+// ---- Duplicates ----
+
+/** Days after a pending charge that its posted copy can land. */
+const POST_WINDOW = 7;
+
+/**
+ * Drops copies SimpleFIN can send of one transaction, keeping the order:
+ * - the same id twice in an account;
+ * - the same account linked twice (same name and institution): its transactions again under the other account's id;
+ * - a pending charge that has since posted under a new id (same account and amount, posted the same day or within a
+ *   week after, sharing a word of the description; each posted charge stands in for one pending one).
+ */
+export function dedupeTxns(txns: BankTxn[], accounts: BankAccount[]): BankTxn[] {
+  // The same account linked twice: map each copy to the first one listed.
+  const firstOf = new Map<string, string>();
+  const canonical = new Map<string, string>();
+  for (const a of accounts) {
+    const k = `${a.institution.toLowerCase()}|${a.name.toLowerCase()}`;
+    if (!firstOf.has(k)) firstOf.set(k, a.id);
+    canonical.set(a.id, firstOf.get(k)!);
+  }
+  const home = (t: BankTxn) => canonical.get(t.account) ?? t.account;
+
+  // Same id in the same account.
+  const seenId = new Set<string>();
+  let out = txns.filter((t) => {
+    const k = `${t.account}|${t.id}`;
+    if (seenId.has(k)) return false;
+    seenId.add(k);
+    return true;
+  });
+
+  // A linked-twice account: keep its transactions only beyond what the first copy already has (same date, amount and
+  // description), so two real $5 coffees on one day in one account both stay.
+  const fingerprint = (t: BankTxn) => `${home(t)}|${t.date}|${t.amount}|${t.pending ? 'p' : ''}|${t.description.toLowerCase()}`;
+  const have = new Map<string, number>();
+  for (const t of out) if (home(t) === t.account) have.set(fingerprint(t), (have.get(fingerprint(t)) ?? 0) + 1);
+  out = out.filter((t) => {
+    if (home(t) === t.account) return true;
+    const k = fingerprint(t);
+    const n = have.get(k) ?? 0;
+    if (n > 0) {
+      have.set(k, n - 1);
+      return false;
+    }
+    return true;
+  });
+
+  // A pending charge whose posted copy has arrived.
+  const used = new Set<BankTxn>();
+  const drop = new Set<BankTxn>();
+  for (const p of out) {
+    if (!p.pending) continue;
+    const words = new Set(descWords(p.description));
+    const posted = out.find(
+      (t) =>
+        !t.pending &&
+        !used.has(t) &&
+        home(t) === home(p) &&
+        Math.abs(t.amount - p.amount) < 0.005 &&
+        t.date >= p.date &&
+        dayDiff(p.date, t.date) <= POST_WINDOW &&
+        descWords(t.description).some((w) => words.has(w)),
+    );
+    if (posted) {
+      used.add(posted);
+      drop.add(p);
+    }
+  }
+  return drop.size ? out.filter((t) => !drop.has(t)) : out;
+}

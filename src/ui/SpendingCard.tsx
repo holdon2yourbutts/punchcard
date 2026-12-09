@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { onPaceOver, type BudgetStatus, type Budgets } from '../engine/spendPlan';
 import { money } from './format';
 import { href } from './route';
+import Fold from './Fold';
 
 /**
  * Money out this month that isn't a bill or a transfer, by category, against monthly budgets: a bar per budgeted
@@ -61,8 +62,13 @@ export default function SpendingCard({
 
   const budgeted = status.budgeted > 0;
   return (
-    <section className="card">
-      <h2>{monthName} spending</h2>
+    <Fold
+      card
+      title={`${monthName} spending`}
+      summary={`${money(status.spent)} spent${budgeted ? ` · ${money(status.left)} left of ${money(status.budgeted)}` : ''}`}
+      open
+      remember="budget.spending"
+    >
       <p className="gross">{money(status.spent)}</p>
       <p className="muted small">
         So far this month, outside bills, from your connected accounts. Transfers and card payments are left out.
@@ -141,6 +147,6 @@ export default function SpendingCard({
           </p>
         </>
       )}
-    </section>
+    </Fold>
   );
 }

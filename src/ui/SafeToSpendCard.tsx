@@ -1,13 +1,13 @@
 import type { SafeToSpend } from '../engine/spendPlan';
 import { fmtDate, money } from './format';
+import Fold from './Fold';
 
 const names = (xs: { name: string }[]) => xs.map((x) => x.name || 'Unnamed').join(', ');
 
 /** What's free to spend before the next paycheck, and how it's figured. */
 export default function SafeToSpendCard({ s, accountName, hasBudgets }: { s: SafeToSpend; accountName: string; hasBudgets: boolean }) {
   return (
-    <section className="card">
-      <h2>Safe to spend</h2>
+    <Fold card title="Safe to spend" summary={`${money(s.amount)} until payday, ${fmtDate(s.payday)}`} open remember="budget.safe">
       <p className={`gross${s.amount < 0 ? ' down' : ''}`}>{money(s.amount)}</p>
       <p className="muted small">
         {s.amount < 0
@@ -37,6 +37,6 @@ export default function SafeToSpendCard({ s, accountName, hasBudgets }: { s: Saf
           <tr className="total"><td>Safe to spend</td><td className={`num${s.amount < 0 ? ' down' : ''}`}>{money(s.amount)}</td></tr>
         </tfoot>
       </table>
-    </section>
+    </Fold>
   );
 }

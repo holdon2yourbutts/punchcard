@@ -11,6 +11,7 @@ import type { Payslip, Payslips } from '../engine/payslips';
 import { db } from '../firebase';
 import { isDate, localToday } from '../engine/dates';
 import type { BankAccount, BankPrefs, BankSnapshot, BankTxn, BillLink } from '../engine/bank';
+import { dedupeTxns } from '../engine/bank';
 import { sortRates, type RateChange } from '../engine/rates';
 import { CYCLE_LENGTHS, DEFAULT_CYCLE_LENGTH, resizePattern, type Schedule, type ScheduleDay, type ScheduleSet } from '../engine/schedule';
 import type { DayOverride, DayRecord, DayType, LogEntry, Punch } from '../engine/types';
@@ -250,7 +251,7 @@ function bankFromDoc(d: DocumentData | undefined): BankSnapshot | null {
     description: str(t.description),
     pending: t.pending === true,
   }));
-  return { syncedAt: num(d.syncedAt), accounts, transactions, errors: arr<unknown>(d.errors).filter((e): e is string => typeof e === 'string'), revoked: d.revoked === true };
+  return { syncedAt: num(d.syncedAt), accounts, transactions: dedupeTxns(transactions, accounts), errors: arr<unknown>(d.errors).filter((e): e is string => typeof e === 'string'), revoked: d.revoked === true };
 }
 
 export function watchBank(uid: string, onData: (b: BankSnapshot | null) => void, onError: (e: Error) => void) {

@@ -1,5 +1,6 @@
 import type { Recurring } from '../engine/recurring';
 import { fmtDate, money } from './format';
+import Fold from './Fold';
 
 /** Monthly charges at the bank that aren't bills yet, to add as bills or wave off. */
 export default function RepeatingCard({ items, dismissed, onAdd, onIgnore, onRestore }: {
@@ -12,8 +13,7 @@ export default function RepeatingCard({ items, dismissed, onAdd, onIgnore, onRes
 }) {
   if (!items.length && !dismissed) return null;
   return (
-    <section className="card">
-      <h2>Repeating charges</h2>
+    <Fold card title="Repeating charges" summary={items.length ? `${items.length} to review` : 'None new'} open remember="budget.repeating">
       {items.length > 0 ? (
         <>
           <p className="muted small">Charges that come every month at your bank but aren't bills yet. Add one and it's tracked like your other bills: on Coming up, held back from safe to spend, ticked off as it clears.</p>
@@ -48,6 +48,6 @@ export default function RepeatingCard({ items, dismissed, onAdd, onIgnore, onRes
           {dismissed} marked not a bill · <button type="button" className="link" onClick={onRestore}>Show again</button>
         </p>
       )}
-    </section>
+    </Fold>
   );
 }
