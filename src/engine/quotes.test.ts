@@ -39,3 +39,11 @@ describe('pickQuote', () => {
     for (const t of Object.keys(THEME_LINES) as QuoteTheme[]) expect(QUOTES.some((q) => q.themes.includes(t))).toBe(true);
   });
 });
+
+describe('the quote list', () => {
+  it('has at least 100 quotes, no duplicates, and plenty for every theme', () => {
+    expect(QUOTES.length).toBeGreaterThanOrEqual(100);
+    expect(new Set(QUOTES.map((q) => q.text)).size).toBe(QUOTES.length);
+    for (const t of Object.keys(THEME_LINES) as QuoteTheme[]) expect(QUOTES.filter((q) => q.themes.includes(t)).length).toBeGreaterThanOrEqual(8);
+  });
+});
