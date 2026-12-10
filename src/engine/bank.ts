@@ -38,9 +38,12 @@ export interface BankSnapshot {
   revoked: boolean;
 }
 
-/** Which account is checking (for the balance on Coming up), and your category picks. Saved in users/{uid}/config/bank. */
+/** What each account is for, and your category picks. Saved in users/{uid}/config/bank. */
 export interface BankPrefs extends CategoryChoices {
+  /** The account used before roles: counts as Everyday until roles are set. */
   checkingAccount: string | null;
+  /** What each account is for, by account id (src/engine/accounts.ts). */
+  accountRoles?: Record<string, 'everyday' | 'bills' | 'savings' | 'card' | 'ignore'>;
   /** Charges you linked to bills, by transaction id. */
   billLinks: Record<string, BillLink>;
   /** Monthly limits by spending category. */
@@ -390,6 +393,9 @@ export interface BalanceProjection {
  * are skipped: paid bills, and money that has arrived (before today, or matched to a deposit). Unpaid bills from
  * before today (overdue) come off today.
  */
+/** Same day: money in first, then the moves out of it, then bills. */
+const outOrder = (r: FlowRow) => (r.kind === 'bill' ? 2 : r.kind === 'transfer' ? 1 : 0);
+
 export function projectBalance(start: number, rows: FlowRow[], today: string, arrived: (r: FlowRow) => boolean, cleared: (r: FlowRow) => boolean): BalanceProjection {
   let balance = start;
   const points = new Map<string, BalancePoint>();
@@ -397,9 +403,9 @@ export function projectBalance(start: number, rows: FlowRow[], today: string, ar
   const pending = rows
     .filter((r) => (r.kind === 'bill' ? !cleared(r) : r.date >= today && !arrived(r)))
     .map((r) => ({ r, date: r.date < today ? today : r.date }))
-    .sort((a, b) => a.date.localeCompare(b.date) || Number(a.r.kind === 'bill') - Number(b.r.kind === 'bill'));
+    .sort((a, b) => a.date.localeCompare(b.date) || outOrder(a.r) - outOrder(b.r));
   for (const { r, date } of pending) {
-    balance = round2(balance + (r.kind === 'bill' ? -r.amount : r.amount));
+    balance = round2(balance + (r.kind === 'bill' || r.kind === 'transfer' ? -r.amount : r.amount));
     points.set(r.key, { key: r.key, balance });
     if (balance < low.balance) low = { balance, key: r.key, date };
   }

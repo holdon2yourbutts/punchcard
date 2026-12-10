@@ -19,7 +19,7 @@ export default function CashFlowView() {
   const [error, setError] = useState('');
   /** The month shown, as months after this one. */
   const [offset, setOffset] = useState(0);
-  const { group, rows, balance } = useMonthFlow(mp, offset);
+  const { group, rows, balance, fromBills } = useMonthFlow(mp, offset);
   const month = monthChecks ? monthIncome(today, monthChecks.map(amountOf), budget) : null;
   const empty = !budget.bills.length && !budget.incomes.length;
 
@@ -33,7 +33,7 @@ export default function CashFlowView() {
 
   const perMonth = (xs: { amount: number; recurrence: { frequency: Parameters<typeof monthlyAmount>[1] } }[]) =>
     xs.reduce((s, x) => s + monthlyAmount(x.amount, x.recurrence.frequency), 0);
-  const coming = rows.filter((r) => r.kind !== 'bill').reduce((s, r) => s + r.amount, 0);
+  const coming = rows.filter((r) => r.kind === 'paycheck' || r.kind === 'income').reduce((s, r) => s + r.amount, 0);
   const bills = rows.filter((r) => r.kind === 'bill').reduce((s, r) => s + r.amount, 0);
   const unpaid = rows.filter((r) => r.bill && !r.bill.paid && !billMatches.has(r.key)).reduce((s, r) => s + r.amount, 0);
 
@@ -81,13 +81,15 @@ export default function CashFlowView() {
                         />
                       </label>
                     ) : (
-                      <span className="flow-icon" aria-hidden>{deposit ? '✓' : '＋'}</span>
+                      <span className="flow-icon" aria-hidden>{r.kind === 'transfer' ? '⇄' : deposit ? '✓' : '＋'}</span>
                     )}
                     <span className="flow-main">
                       <span className="flow-label">{r.label}</span>
                       <span className="muted small">
                         {fmtDate(r.date)}
                         {r.bill && !paid && r.date < today && ' · overdue'}
+                        {fromBills(r) && ' · from Bills'}
+                        {r.kind === 'transfer' && ' · from Everyday'}
                         {clearedTxn
                           ? ` · ${clearedTxn.manual ? 'linked' : 'cleared'} ${fmtDate(clearedTxn.txn.date)}${clearedTxn.txns.length > 1 ? ` (${clearedTxn.txns.length} charges)` : ''}${Math.abs(clearedTxn.diff) >= 0.01 ? ` · est. ${money(clearedTxn.paid - clearedTxn.diff)}` : ''}`
                           : r.bill?.paid
@@ -97,9 +99,9 @@ export default function CashFlowView() {
                       </span>
                     </span>
                     <span className="flow-end">
-                      <span className="flow-amount">{r.kind === 'bill' ? '−' : '+'}{money(r.amount)}</span>
+                      <span className="flow-amount">{r.kind === 'bill' || r.kind === 'transfer' ? '−' : '+'}{money(r.amount)}</span>
                       {after && (
-                        <span className={`flow-balance small${after.key === balance?.low.key ? ' low' : ''}${after.balance < 0 ? ' down' : ''}`} title="Checking balance after this">
+                        <span className={`flow-balance small${after.key === balance?.low.key ? ' low' : ''}${after.balance < 0 ? ' down' : ''}`} title="Everyday balance after this">
                           {money(after.balance)}
                         </span>
                       )}

@@ -61,6 +61,14 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
     };
   }, [uid]);
 
+  // Accounts set to Ignore are left out everywhere but Bank connection settings.
+  const shownBank = useMemo((): BankSnapshot | null => {
+    const roles = bankPrefs.accountRoles ?? {};
+    if (!bank || !Object.values(roles).includes('ignore')) return bank;
+    const keep = (id: string) => roles[id] !== 'ignore';
+    return { ...bank, accounts: bank.accounts.filter((a) => keep(a.id)), transactions: bank.transactions.filter((t) => keep(t.account)) };
+  }, [bank, bankPrefs.accountRoles]);
+
   const value = useMemo((): UserData | null => {
     if (!rates || !scheduleSet || !budget) return null;
     const schedules = resolveSchedules(scheduleSet);
@@ -79,11 +87,12 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
       saveBudget: (b) => saveBudget(uid, b),
       payslips,
       savePayslip: (start, slip) => savePayslip(uid, start, slip),
-      bank,
+      bank: shownBank,
+      bankAll: bank,
       bankPrefs,
       saveBankPrefs: (p) => saveBankPrefs(uid, p),
     };
-  }, [uid, rates, tax, scheduleSet, budget, payslips, bank, bankPrefs, today, live, range]);
+  }, [uid, rates, tax, scheduleSet, budget, payslips, bank, shownBank, bankPrefs, today, live, range]);
 
   if (!value) return error ? <p className="warn">{error}</p> : <p className="muted">Loading…</p>;
   return <UserDataContext.Provider value={value}>{children}</UserDataContext.Provider>;

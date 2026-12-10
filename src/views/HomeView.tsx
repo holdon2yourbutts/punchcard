@@ -17,7 +17,8 @@ const SOON_MAX = 6;
 export default function HomeView() {
   const { env, tax, budget, bank } = useUserData();
   const mp = useMoney();
-  const { today, safe, status, checking, repeating } = mp;
+  const { today, safe, status, checking, repeating, coverage } = mp;
+  const billsShort = !!coverage && coverage.short > 0;
   const bankOn = !!bank && !bank.revoked;
 
   const period = nextPaycheckPeriod(today);
@@ -42,7 +43,7 @@ export default function HomeView() {
   const overdue = thisMonth.rows.filter((r) => r.bill && r.date < today && !thisMonth.isPaid(r));
   const over = status?.rows.filter((r) => r.left !== null && r.left < 0) ?? [];
   const priceUp = repeating.some((r) => r.change && r.change.to > r.change.from);
-  const headsUp = overdue.length > 0 || over.length > 0 || repeating.length > 0 || (balance && balance.low.balance < 0);
+  const headsUp = billsShort || overdue.length > 0 || over.length > 0 || repeating.length > 0 || (balance && balance.low.balance < 0);
 
   return (
     <>
@@ -57,7 +58,7 @@ export default function HomeView() {
           <a className="tile" href={href({ view: 'settings', section: 'bank' })}>
             <span className="tile-label">Safe to spend</span>
             <strong className="muted">–</strong>
-            <span className="tile-sub">{bankOn ? 'Pick your checking account' : 'Connect your bank'}</span>
+            <span className="tile-sub">{bankOn ? 'Set your Everyday account' : 'Connect your bank'}</span>
           </a>
         )}
 
@@ -74,7 +75,7 @@ export default function HomeView() {
         </a>
 
         <a className="tile" href={href({ view: 'flow' })}>
-          <span className="tile-label">{checking ? 'Lowest this month' : 'Checking'}</span>
+          <span className="tile-label">{checking ? 'Lowest this month' : 'Everyday'}</span>
           <strong className={balance && balance.low.balance < 0 ? 'down' : ''}>{balance ? money(balance.low.balance) : '–'}</strong>
           <span className="tile-sub">{balance ? (balance.low.key ? fmtDate(balance.low.date) : 'Stays at today’s balance') : 'Needs a bank connection'}</span>
         </a>
@@ -84,8 +85,13 @@ export default function HomeView() {
         <section className="card heads-up">
           <h2>Heads up</h2>
           <ul>
+            {billsShort && (
+              <li className="down">
+                Bills account is {money(coverage!.short)} short for what's due before {fmtDate(coverage!.until)}. Move it in now. <a href={href({ view: 'budget' })}>Payday moves</a>
+              </li>
+            )}
             {balance && balance.low.balance < 0 && (
-              <li className="down">Checking goes to {money(balance.low.balance)} on {fmtDate(balance.low.date)}. <a href={href({ view: 'flow' })}>See the month</a></li>
+              <li className="down">{checking?.name ?? 'Checking'} goes to {money(balance.low.balance)} on {fmtDate(balance.low.date)}. <a href={href({ view: 'flow' })}>See the month</a></li>
             )}
             {overdue.length > 0 && (
               <li className="down">
@@ -122,7 +128,7 @@ export default function HomeView() {
               <li key={r.key} className={r.kind}>
                 <span className="soon-date">{fmtDate(r.date)}</span>
                 <span className="soon-label">{r.label}</span>
-                <span className={`soon-amount${r.kind === 'bill' ? '' : ' up'}`}>{r.kind === 'bill' ? '−' : '+'}{money(r.amount)}</span>
+                <span className={`soon-amount${r.kind === 'bill' || r.kind === 'transfer' ? '' : ' up'}`}>{r.kind === 'bill' || r.kind === 'transfer' ? '−' : '+'}{money(r.amount)}</span>
               </li>
             ))}
           </ul>

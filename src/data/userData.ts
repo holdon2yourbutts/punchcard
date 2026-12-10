@@ -29,8 +29,10 @@ export interface UserData {
   /** Actual payslip amounts, by pay period start. */
   payslips: Payslips;
   savePayslip: (periodStart: string, slip: Payslip | null) => Promise<void>;
-  /** Balances and transactions from the connected bank; null when none is connected (or not loaded yet). */
+  /** Balances and transactions from the connected bank, without accounts set to Ignore; null when none is connected (or not loaded yet). */
   bank: BankSnapshot | null;
+  /** The same with every account, for Bank connection settings. */
+  bankAll: BankSnapshot | null;
   bankPrefs: BankPrefs;
   saveBankPrefs: (prefs: BankPrefs) => Promise<void>;
 }

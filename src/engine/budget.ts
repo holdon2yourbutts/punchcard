@@ -36,6 +36,8 @@ export interface Bill {
   autopay?: boolean;
   /** Which money pays it: 'check1' (paid ~the 5th), 'check2' (~the 20th), or an Income's id. Unset = not assigned. */
   from?: string;
+  /** Which account it comes out of. Unset = the Bills account when there is one, else Everyday. */
+  account?: 'bills' | 'everyday' | 'card';
 }
 
 /** Money put aside every month before it's free to spend or invest: savings, a custodial account, groceries… */
@@ -44,6 +46,8 @@ export interface SetAside {
   name: string;
   /** Per month. */
   amount: number;
+  /** Where it's kept. Unset = Savings when there's a savings account, else it stays in Everyday. */
+  account?: 'savings' | 'everyday';
 }
 
 export interface Income {
@@ -212,7 +216,8 @@ export interface FlowRow {
   date: string;
   label: string;
   amount: number;
-  kind: 'paycheck' | 'income' | 'bill';
+  /** transfer: money to move to the Bills and Savings accounts when a paycheck lands (added by the app, not stored). */
+  kind: 'paycheck' | 'income' | 'bill' | 'transfer';
   bill?: BillDue;
 }
 

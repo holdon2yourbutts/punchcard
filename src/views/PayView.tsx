@@ -1,4 +1,5 @@
 import { parseDate } from '../engine/dates';
+import { accountRoles, transferPlan, withRole } from '../engine/accounts';
 import { useState } from 'react';
 import { getPayPeriod, nextPaycheckPeriod, shiftPayPeriod } from '../engine/payPeriod';
 import type { CodeTotal } from '../engine/types';
@@ -20,13 +21,19 @@ import { TREND_CHECKS } from '../data/useMoney';
 import { DepositCheck, WithholdingDragNote } from '../ui/PayExtras';
 
 export default function PayView({ period: periodParam }: { period?: string }) {
-  const { env, schedules, tax } = useUserData();
+  const { env, schedules, tax, budget, bank, bankPrefs } = useUserData();
   const current = getPayPeriod(env.today);
   const period = getPayPeriod(periodParam ?? env.today);
   const { paychecks, error } = usePaychecks(period.start, 1);
   const check = paychecks?.[0];
   const [picked, setPicked] = useState<CodeTotal | null>(null);
   const taxes = check && tax ? paycheckTaxes(check.summary.gross, tax, { year: parseDate(check.payDate)[0] }) : null;
+
+  // What to move to Bills and Savings when this check lands: the 16th–end check is the one around the 5th.
+  const accounts = bank && !bank.revoked ? bank.accounts : [];
+  const roles = accountRoles(bankPrefs, accounts);
+  const moves = transferPlan(budget, withRole(roles, accounts, 'bills').length > 0, withRole(roles, accounts, 'savings').length > 0)
+    ?.transfers.find((t) => t.source === (parseDate(period.start)[2] === 1 ? 'check2' : 'check1'));
 
   const relative =
     period.start === current.start ? 'Current period'
@@ -59,6 +66,12 @@ export default function PayView({ period: periodParam }: { period?: string }) {
               {check.summary.paidHours.toFixed(2)} paid hrs · {check.summary.otHours.toFixed(2)} OT hrs
             </p>
             <PacingBar s={check.summary} />
+            {moves && moves.total > 0 && (
+              <p className="small">
+                When it lands, move {[moves.toBills > 0 && `${money(moves.toBills)} to Bills`, moves.toSavings > 0 && `${money(moves.toSavings)} to Savings`].filter(Boolean).join(' and ')}.{' '}
+                <a href={href({ view: 'budget' })}>Payday moves</a>
+              </p>
+            )}
 
             <Fold title="How this check adds up" remember="pay.waterfall" summary={`Scheduled ${money(check.summary.scheduledGross)} → gross ${money(check.summary.gross)}${taxes && tax?.showTakeHome !== false ? ` → take-home ${money(taxes.net)}` : ''}`}>
               <PayWaterfall s={check.summary} taxes={tax?.showTakeHome !== false ? taxes : null} />

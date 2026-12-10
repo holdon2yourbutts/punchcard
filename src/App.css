@@ -514,3 +514,12 @@ dialog.sheet[open] { display: flex; animation: sheet-up .22s ease-out; }
 .account { display: flex; align-items: center; gap: 10px; }
 .account img { width: 32px; height: 32px; border-radius: 50%; }
 .account-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- Accounts: roles and payday moves ---- */
+.roles { display: grid; gap: 0.25rem; margin: 0.75rem 0; }
+.roles div { display: grid; grid-template-columns: 6.5rem 1fr; gap: 0.5rem; }
+.roles dt { font-weight: 600; }
+.roles dd { margin: 0; }
+.moves { list-style: none; margin: 0.5rem 0; padding: 0; display: grid; gap: 0.25rem; }
+.moves li.next { border-left: 3px solid var(--accent, #2563eb); padding-left: 0.5rem; }
+.flowlist li.transfer .flow-label { font-style: italic; }

@@ -5,14 +5,14 @@ import Fold from './Fold';
 const names = (xs: { name: string }[]) => xs.map((x) => x.name || 'Unnamed').join(', ');
 
 /** What's free to spend before the next paycheck, and how it's figured. */
-export default function SafeToSpendCard({ s, accountName, hasBudgets }: { s: SafeToSpend; accountName: string; hasBudgets: boolean }) {
+export default function SafeToSpendCard({ s, accountName, hasBudgets, hasBillsAccount = false }: { s: SafeToSpend; accountName: string; hasBudgets: boolean; hasBillsAccount?: boolean }) {
   return (
     <section className="card">
       <h2>Safe to spend</h2>
       <p className={`gross${s.amount < 0 ? ' down' : ''}`}>{money(s.amount)}</p>
       <p className="muted small">
         {s.amount < 0
-          ? `Bills before payday are more than ${accountName} has. Payday is ${fmtDate(s.payday)}.`
+          ? `${s.owed > 0 ? 'Cards and bills' : 'Bills'} before payday are more than ${accountName} has. Payday is ${fmtDate(s.payday)}.`
           : <>Until payday, {fmtDate(s.payday)}. About <strong>{money(s.perDay)}</strong> a day for {s.days} day{s.days === 1 ? '' : 's'}.</>}
       </p>
       <Fold title="How it's figured" remember="budget.safe.how">
@@ -20,8 +20,9 @@ export default function SafeToSpendCard({ s, accountName, hasBudgets }: { s: Saf
         <caption className="sr-only">How safe to spend is figured</caption>
         <tbody>
           <tr><td>{accountName} now</td><td className="num">{money(s.balance)}</td></tr>
+          {s.owed > 0 && <tr><td>Owed on credit cards<div className="muted small">Paid from {accountName}</div></td><td className="num">−{money(s.owed)}</td></tr>}
           <tr>
-            <td>Bills before payday{s.bills.length > 0 && <div className="muted small">{names(s.bills)}</div>}</td>
+            <td>{hasBillsAccount ? `Bills ${accountName} pays before payday` : 'Bills before payday'}{s.bills.length > 0 && <div className="muted small">{names(s.bills)}</div>}</td>
             <td className="num">{s.billTotal ? `−${money(s.billTotal)}` : '–'}</td>
           </tr>
           {s.incomeTotal > 0 && (

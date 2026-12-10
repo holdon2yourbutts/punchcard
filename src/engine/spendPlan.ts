@@ -80,6 +80,8 @@ export interface SafeToSpend {
   amount: number;
   /** The checking balance it starts from. */
   balance: number;
+  /** Owed on credit cards, paid from checking. */
+  owed: number;
   /** When the next paycheck lands; the window runs today through the day before. */
   payday: string;
   /** Days in the window (at least 1). */
@@ -97,12 +99,14 @@ export interface SafeToSpend {
 }
 
 /**
- * Checking balance, less unpaid bills due before payday, plus other income landing before then, less what the
+ * Checking balance, less what's owed on cards, less unpaid bills due before payday, plus other income landing before then, less what the
  * budgets still need for those days. Budget left this month is spread evenly over the rest of the month; when the
  * window runs into next month, that part holds back the full budgets for those days.
  */
 export function safeToSpend(input: {
   balance: number;
+  /** Owed on credit cards. */
+  owed?: number;
   today: string;
   payday: string;
   bills: Upcoming[];
@@ -128,6 +132,7 @@ export function safeToSpend(input: {
   held = r2(held);
   const billTotal = r2(input.bills.reduce((s, b) => s + b.amount, 0));
   const incomeTotal = r2(input.income.reduce((s, b) => s + b.amount, 0));
-  const amount = r2(balance - billTotal + incomeTotal - held);
-  return { amount, balance, payday, days, perDay: r2(Math.max(0, amount) / days), bills: input.bills, billTotal, income: input.income, incomeTotal, held };
+  const owed = r2(input.owed ?? 0);
+  const amount = r2(balance - owed - billTotal + incomeTotal - held);
+  return { amount, balance, owed, payday, days, perDay: r2(Math.max(0, amount) / days), bills: input.bills, billTotal, income: input.income, incomeTotal, held };
 }

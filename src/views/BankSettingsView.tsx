@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { connectBank, disconnectBank, syncBank } from '../data/bankApi';
+import { ACCOUNT_ROLES, accountRoles, roleLabel, type AccountRole } from '../engine/accounts';
 import { useUserData } from '../data/userData';
 import { money } from '../ui/format';
 import Fold from '../ui/Fold';
@@ -13,7 +14,7 @@ const when = (ms: number) =>
  * private access link that never comes back to the device. Balances and transactions refresh every morning.
  */
 export default function BankSettingsView() {
-  const { bank, bankPrefs, saveBankPrefs } = useUserData();
+  const { bankAll: bank, bankPrefs, saveBankPrefs } = useUserData();
   const [token, setToken] = useState('');
   const [busy, setBusy] = useState<'' | 'connect' | 'sync' | 'disconnect'>('');
   const [message, setMessage] = useState('');
@@ -47,17 +48,29 @@ export default function BankSettingsView() {
     if (!confirm('Disconnect your bank? Punchcard forgets the access link and the downloaded balances and transactions.')) return;
     run('disconnect', async () => {
       await disconnectBank();
-      if (bankPrefs.checkingAccount) await saveBankPrefs({ ...bankPrefs, checkingAccount: null });
+      await saveBankPrefs({ ...bankPrefs, checkingAccount: null, accountRoles: {} });
       return 'Disconnected. Also remove Punchcard from the apps list at bridge.simplefin.org.';
     });
   };
 
-  const checking = bank?.accounts.find((a) => a.id === bankPrefs.checkingAccount);
+  const roles = accountRoles(bankPrefs, bank?.accounts ?? []);
+  const setRole = (id: string, role: AccountRole | '') => {
+    // The first time, keep the old checking pick as Everyday.
+    const next: Record<string, AccountRole> = Object.fromEntries([...roles].filter((e): e is [string, AccountRole] => !!e[1]));
+    if (role) next[id] = role;
+    else delete next[id];
+    saveBankPrefs({ ...bankPrefs, accountRoles: next }).catch(() => setError("Couldn't save. Check your connection and try again."));
+  };
+  const counts = ACCOUNT_ROLES.filter((r) => r.value !== 'ignore')
+    .map((r) => [r.value, [...roles.values()].filter((x) => x === r.value).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([r]) => roleLabel(r));
   const summary = !bank
     ? 'Not connected'
     : bank.revoked
       ? 'Needs reconnecting'
-      : `${bank.accounts.length} account${bank.accounts.length === 1 ? '' : 's'}${checking ? ` · checking ${money(checking.balance)}` : ''}`;
+      : `${bank.accounts.length} account${bank.accounts.length === 1 ? '' : 's'}${counts.length ? ` · ${counts.join(', ')}` : ''}`;
+  const hasEveryday = [...roles.values()].includes('everyday');
 
   return (
     <Fold card title="Bank connection" summary={summary}>
@@ -89,7 +102,7 @@ export default function BankSettingsView() {
         <>
           {bank.errors.map((e) => <p className="warn" key={e}>{e}</p>)}
           <table className="accounts">
-            <thead><tr><th>Account</th><th className="num">Balance</th><th>Checking</th></tr></thead>
+            <thead><tr><th>Account</th><th className="num">Balance</th><th>Used for</th></tr></thead>
             <tbody>
               {bank.accounts.map((a) => (
                 <tr key={a.id}>
@@ -102,19 +115,22 @@ export default function BankSettingsView() {
                     {a.available !== null && a.available !== a.balance && <div className="muted small">{money(a.available)} available</div>}
                   </td>
                   <td>
-                    <input
-                      type="radio"
-                      name="checking"
-                      checked={bankPrefs.checkingAccount === a.id}
-                      onChange={() => saveBankPrefs({ ...bankPrefs, checkingAccount: a.id }).catch(() => setError("Couldn't save. Check your connection and try again."))}
-                      aria-label={`Use ${a.name} as checking`}
-                    />
+                    <select value={roles.get(a.id) ?? ''} onChange={(e) => setRole(a.id, e.target.value as AccountRole | '')} aria-label={`What ${a.name} is for`}>
+                      <option value="">Other</option>
+                      {ACCOUNT_ROLES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+                    </select>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-          {!checking && bank.accounts.length > 0 && <p className="muted small">Pick your checking account to see its balance on Coming up.</p>}
+          {!hasEveryday && bank.accounts.length > 0 && <p className="muted small">Set your Everyday account (where paychecks land) to see what's safe to spend.</p>}
+          <dl className="roles small">
+            {ACCOUNT_ROLES.map((r) => (
+              <div key={r.value}><dt>{r.label}</dt><dd className="muted">{r.hint}</dd></div>
+            ))}
+            <div><dt>Other</dt><dd className="muted">Transactions count as spending; the balance isn't used.</dd></div>
+          </dl>
           <p className="muted small">
             Updated {bank.syncedAt ? when(bank.syncedAt) : 'never'} · refreshes every morning · last 60 days of transactions
           </p>

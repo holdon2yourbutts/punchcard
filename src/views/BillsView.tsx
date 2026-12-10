@@ -6,6 +6,7 @@ import { useUserData } from '../data/userData';
 import { fmtDate, money } from '../ui/format';
 import Fold from '../ui/Fold';
 import { recentActuals } from '../engine/bank';
+import { accountRoles, billAccount, setAsideAccount, withRole } from '../engine/accounts';
 
 const newId = () => (crypto.randomUUID?.() ?? String(Date.now() + Math.random())).slice(0, 8);
 const n = (v: string) => (v === '' ? 0 : Number(v));
@@ -17,9 +18,9 @@ const n = (v: string) => (v === '' ? 0 : Number(v));
 const rec = (r: Recurrence) => ({ frequency: r.frequency, start: r.start, end: r.end ?? null, monthDay: r.monthDay ?? null });
 const shape = (b: Budget) =>
   JSON.stringify({
-    bills: b.bills.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), added: x.added ?? null, autopay: !!x.autopay, from: x.from ?? null })),
+    bills: b.bills.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), added: x.added ?? null, autopay: !!x.autopay, from: x.from ?? null, account: x.account ?? null })),
     incomes: b.incomes.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), earlyOnHolidays: x.earlyOnHolidays, dayEarly: !!x.dayEarly })),
-    setAsides: (b.setAsides ?? []).map((x) => ({ id: x.id, name: x.name, amount: x.amount })),
+    setAsides: (b.setAsides ?? []).map((x) => ({ id: x.id, name: x.name, amount: x.amount, account: x.account ?? null })),
   });
 
 /** Name, amount, how often, first date, end date: shared by bills and income. */
@@ -84,7 +85,12 @@ function Actuals({ bill, onUse }: { bill: Bill; onUse: (amount: number) => void 
 }
 
 export default function BillsView() {
-  const { budget, saveBudget, env, bank } = useUserData();
+  const { budget, saveBudget, env, bank, bankPrefs } = useUserData();
+  const accounts = bank && !bank.revoked ? bank.accounts : [];
+  const roles = accountRoles(bankPrefs, accounts);
+  const hasBills = withRole(roles, accounts, 'bills').length > 0;
+  const hasCard = withRole(roles, accounts, 'card').length > 0;
+  const hasSavings = withRole(roles, accounts, 'savings').length > 0;
   const [draft, setDraft] = useState<Budget>(budget);
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
@@ -161,6 +167,16 @@ export default function BillsView() {
                   {draft.incomes.map((i) => <option key={i.id} value={i.id}>{i.name || 'New income'}</option>)}
                 </select>
               </label>
+              {(hasBills || hasCard) && (
+                <label>
+                  Comes out of
+                  <select value={billAccount(b, hasBills)} onChange={(e) => setBill(b.id, { account: e.target.value as Bill['account'] })}>
+                    {hasBills && <option value="bills">Bills account</option>}
+                    <option value="everyday">Everyday account</option>
+                    {hasCard && <option value="card">Credit card</option>}
+                  </select>
+                </label>
+              )}
             </div>
             <label className="check">
               <input type="checkbox" checked={!!b.autopay} onChange={(e) => setBill(b.id, { autopay: e.target.checked })} />
@@ -211,6 +227,15 @@ export default function BillsView() {
           <div className="row item-fields" key={x.id}>
             <label>Name<input value={x.name} placeholder="e.g. Custodial account" onChange={(e) => setSetAside(x.id, { name: e.target.value })} /></label>
             <label>Per month<input type="number" inputMode="decimal" min="0" step="0.01" value={x.amount || ''} placeholder="0.00" onChange={(e) => setSetAside(x.id, { amount: n(e.target.value) })} /></label>
+            {hasSavings && (
+              <label>
+                Kept in
+                <select value={setAsideAccount(x, true)} onChange={(e) => setSetAside(x.id, { account: e.target.value as SetAside['account'] })}>
+                  <option value="savings">Savings (moved each payday)</option>
+                  <option value="everyday">Everyday</option>
+                </select>
+              </label>
+            )}
             <button className="ghost" onClick={() => setDraft({ ...draft, setAsides: setAsides.filter((s) => s.id !== x.id) })} aria-label={`Remove ${x.name || 'set-aside'}`}>✕</button>
           </div>
         ))}

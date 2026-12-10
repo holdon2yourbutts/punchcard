@@ -3,7 +3,8 @@
 import { useMemo } from 'react';
 import { basePayEstimator } from '../engine/basePay';
 import { billsDue, incomeDue, monthAfter, monthPlan, paycheckArrival, type CheckAmount } from '../engine/budget';
-import { billKey, categoryList, matchBillsWithLinks, matchDeposits, spending, type Expected, type Match } from '../engine/bank';
+import { accountRoles, billAccount, billsCoverage, owedOnCards, ownTransfers, transferPlan, usable, withRole } from '../engine/accounts';
+import { billKey, categoryList, matchBillsWithLinks, matchDeposits, spending, type BankAccount, type Expected, type Match } from '../engine/bank';
 import { budgetStatus, safeToSpend, type Upcoming } from '../engine/spendPlan';
 import { findRecurring } from '../engine/recurring';
 import { addDays, parseDate, ymd } from '../engine/dates';
@@ -45,8 +46,24 @@ export function useMoney() {
 
   // ---- Bank: cleared bills and landed deposits ----
   const bankOn = !!bank && !bank.revoked;
-  const txns = bankOn ? bank.transactions.filter((x) => !x.pending || x.amount < 0) : [];
-  const checking = bankOn ? bank.accounts.find((a) => a.id === bankPrefs.checkingAccount) : undefined;
+  // ---- Accounts by role ----
+  const roles = accountRoles(bankPrefs, bankOn ? bank.accounts : []);
+  const accounts = bankOn ? bank.accounts : [];
+  const everyday = withRole(roles, accounts, 'everyday');
+  const billsAccounts = withRole(roles, accounts, 'bills');
+  const savingsAccounts = withRole(roles, accounts, 'savings');
+  const cards = withRole(roles, accounts, 'card');
+  const hasBills = billsAccounts.length > 0;
+  /** The Everyday account(s) as one: the balance safe to spend and the running balance start from. */
+  const checking: BankAccount | undefined = everyday.length
+    ? everyday.length === 1
+      ? everyday[0]
+      : { ...everyday[0], name: 'Everyday accounts', balance: everyday.reduce((s, a) => s + a.balance, 0), available: usable(everyday) }
+    : undefined;
+  // Money moving between their own accounts is neither spending nor income, and never pays a bill.
+  const transferIds = bankOn ? ownTransfers(bank.transactions) : new Set<string>();
+  const ownTxns = bankOn ? bank.transactions.filter((x) => !transferIds.has(x.id)) : [];
+  const txns = ownTxns.filter((x) => !x.pending || x.amount < 0);
   const recent = addDays(today, -MATCH_DAYS);
   const billMatches: Map<string, Match> = bankOn
     ? matchBillsWithLinks(
@@ -68,13 +85,13 @@ export function useMoney() {
 
   // ---- Spending against budgets ----
   const notSpending = new Set([...[...billMatches.values()].flatMap((x) => x.txns.map((tx) => tx.id)), ...Object.keys(bankPrefs.billLinks)]);
-  const spent = bankOn ? spending(bank.transactions, ymd(y, m, 1), today, notSpending, bankPrefs) : null;
+  const spent = bankOn ? spending(ownTxns, ymd(y, m, 1), today, notSpending, bankPrefs) : null;
   const categories = categoryList(bankPrefs);
   const status = spent ? budgetStatus(spent, bankPrefs.budgets, today, categories) : null;
   const lastMonth: Record<string, number> = bankOn
-    ? Object.fromEntries(spending(bank.transactions, ymd(...monthAfter(today, -1), 1), addDays(ymd(y, m, 1), -1), notSpending, bankPrefs).byCategory.map((c) => [c.category, c.amount]))
+    ? Object.fromEntries(spending(ownTxns, ymd(...monthAfter(today, -1), 1), addDays(ymd(y, m, 1), -1), notSpending, bankPrefs).byCategory.map((c) => [c.category, c.amount]))
     : {};
-  const repeating = bankOn ? findRecurring(bank.transactions, budget.bills, bankPrefs.billLinks, today, bankPrefs.ignoredRecurring) : [];
+  const repeating = bankOn ? findRecurring(ownTxns, budget.bills, bankPrefs.billLinks, today, bankPrefs.ignoredRecurring) : [];
 
   // ---- Safe to spend: checking, less what's spoken for before the next paycheck lands ----
   let payPeriod = nextPaycheckPeriod(today);
@@ -83,14 +100,19 @@ export function useMoney() {
     payPeriod = shiftPayPeriod(payPeriod, 1);
     payday = paycheckArrival(payPeriod, budget.paycheckDayEarly);
   }
+  const owed = owedOnCards(cards);
+  const unpaidBefore = (to: string) =>
+    billsDue(budget.bills, ymd(y, m, 1), to, today).filter((b) => !(billMatches.has(billKey(b.bill.id, b.due)) || (b.paid && !(b.auto && b.due >= addDays(today, -3)))));
   const safe = checking && status
     ? safeToSpend({
         // A pending charge can be in the available balance before it's in the current one.
-        balance: Math.min(checking.balance, checking.available ?? checking.balance),
+        balance: usable([checking]),
+        owed,
         today,
         payday,
-        bills: billsDue(budget.bills, ymd(y, m, 1), addDays(payday, -1), today)
-          .filter((b) => !(billMatches.has(billKey(b.bill.id, b.due)) || (b.paid && !(b.auto && b.due >= addDays(today, -3)))))
+        // Bills paid from the Bills account don't come out of Everyday.
+        bills: unpaidBefore(addDays(payday, -1))
+          .filter((b) => billAccount(b.bill, hasBills) !== 'bills')
           .map((b): Upcoming => ({ name: b.bill.name, date: b.due, amount: b.bill.amount })),
         income: incomeDue(budget.incomes, today, addDays(payday, -1))
           .filter((x) => !depositMatches.has(`i${x.income.id}${x.due}`))
@@ -108,10 +130,21 @@ export function useMoney() {
     : null;
   const extraPay = (monthChecks ?? []).reduce((s, c) => s + valueOf(c.summary.gross, c.payDate) - valueOf(c.summary.scheduledGross, c.payDate), 0);
 
+  // ---- Bills account and the transfer plan ----
+  const coverage = hasBills
+    ? billsCoverage(
+        usable(billsAccounts),
+        unpaidBefore(addDays(payday, -1)).filter((b) => billAccount(b.bill, true) === 'bills').map((b) => ({ name: b.bill.name, date: b.due, amount: b.bill.amount })),
+        payday,
+      )
+    : null;
+  const transfers = transferPlan(budget, hasBills, savingsAccounts.length > 0);
+
   return {
     today, y, m, monthName, takeHome: !!t, amountOf, monthChecks, trendChecks,
     bankOn, checking, billMatches, depositMatches,
     spent, categories, status, lastMonth, repeating, safe,
     plan, extraPay, valueOf, baseOf,
+    roles, everyday, billsAccounts, savingsAccounts, cards, owed, transferIds, coverage, transfers, payday,
   };
 }

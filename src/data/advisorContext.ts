@@ -2,6 +2,7 @@
 // rounded and labelled so Claude doesn't have to reconstruct anything, plus recent transactions. No account numbers
 // (scrubbed from descriptions and account names) or transaction ids.
 import { billsDue, CHECK_SOURCES, monthlyAmount, type Budget } from '../engine/budget';
+import { billAccount, setAsideAccount } from '../engine/accounts';
 import { billKey, NOT_SPENDING, type BankPrefs, type BankSnapshot } from '../engine/bank';
 import { scrubNumbers, transactionLines, TXN_DAYS } from '../engine/claudeData';
 import { addDays, parseDate } from '../engine/dates';
@@ -15,6 +16,15 @@ import type { useMoney } from './useMoney';
 const r = (n: number) => Math.round(n * 100) / 100;
 /** How far ahead bills are listed. */
 const BILL_DAYS = 60;
+const ROLE_TEXT = {
+  everyday: 'Everyday (paychecks land here; spending; safe to spend comes from it)',
+  bills: 'Bills (bills come out of it)',
+  savings: 'Savings',
+  card: 'Credit card (balance is what they owe)',
+  ignore: 'Ignored',
+  other: 'Other (not assigned a role)',
+} as const;
+
 /** Months of base pay and bills forecast ahead (enough for "by next November" and then some). */
 const FORECAST_MONTHS = 24;
 /** Days of upcoming shifts listed. */
@@ -114,6 +124,7 @@ export function suggestionContext(...args: Parameters<typeof advisorContext>) {
     monthlyPlan: c.monthlyPlan,
     billsDue: c.billsDue,
     setAsides: c.setAsides,
+    accountPlan: c.accountPlan,
     spendingThisMonth: c.spending ? { total: c.spending.thisMonthTotal, byCategory: c.spending.thisMonthSoFar, lastMonthTotal: c.spending.lastMonthTotal } : null,
     importantDates: c.importantDates,
     forecast: { note: c.forecast.note, months: c.forecast.months.slice(0, 6) },
@@ -128,7 +139,7 @@ export function advisorContext(
   prefs: BankPrefs,
   work: { env: DayEnv; upcoming: Paycheck[] | null },
 ) {
-  const { today, checking, safe, status, plan, repeating, monthChecks, trendChecks, amountOf, valueOf } = mp;
+  const { today, safe, status, plan, repeating, monthChecks, trendChecks, amountOf, valueOf } = mp;
   const bankOn = !!bank && !bank.revoked;
   const freq = (f: string) => (f === 'biweekly' ? 'every 2 weeks' : f);
   const months = forecastMonths(work.env, budget, valueOf, today, FORECAST_MONTHS);
@@ -144,7 +155,7 @@ export function advisorContext(
     accounts: bankOn
       ? bank.accounts.map((a) => ({
           name: scrubNumbers(a.name),
-          ...(a.id === checking?.id ? { role: 'checking (bills and spending)' } : {}),
+          role: ROLE_TEXT[mp.roles.get(a.id) ?? 'other'],
           balance: r(a.balance),
           ...(a.available !== null && a.available !== a.balance ? { available: r(a.available) } : {}),
         }))
@@ -157,8 +168,30 @@ export function advisorContext(
           billsBeforePayday: safe.bills.map((b) => `${b.name} ${b.date} $${r(b.amount)}`),
           otherIncomeBeforePayday: safe.income.map((b) => `${b.name} ${b.date} $${r(b.amount)}`),
           heldBackForBudgets: safe.held,
+          ...(safe.owed > 0 ? { owedOnCards: safe.owed } : {}),
         }
       : null,
+    accountPlan: mp.transfers
+      ? {
+          note: 'Paychecks land in Everyday. Bills set to come out of the Bills account are funded by moving money there when each paycheck lands (monthly amounts, so yearly bills build up); set-asides kept in Savings get half a month from each paycheck. These moves are suggestions the person makes at their bank; the app can\'t move money.',
+          perPaycheck: mp.transfers.transfers.filter((t) => t.total > 0).map((t) => ({
+            source: `${t.source} (${t.label})`,
+            moveToBills: t.toBills,
+            bills: t.bills.map((b) => `${b.name} ${r(b.amount)}/mo`),
+            moveToSavings: t.toSavings,
+            savings: t.savings.map((x) => `${x.name} ${r(x.amount)}`),
+          })),
+          billsAccountNow: mp.coverage
+            ? {
+                balance: mp.coverage.balance,
+                dueBeforeNextPaycheck: mp.coverage.dueTotal,
+                nextPaycheck: mp.coverage.until,
+                shortBy: mp.coverage.short,
+                bills: mp.coverage.due.map((b) => `${b.name} ${b.date} ${r(b.amount)}`),
+              }
+            : 'No Bills account',
+        }
+      : 'No Bills or Savings account set yet: everything is paid from Everyday. They can set what each account is for in Settings → Bank connection.',
     paychecks: {
       schedule: 'Twice a month: the 16th–end of the month is paid around the 5th, the 1st–15th around the 20th.',
       thisMonth: (monthChecks ?? []).map((c) => ({
@@ -196,6 +229,7 @@ export function advisorContext(
         perMonth: r(monthlyAmount(b.amount, b.recurrence.frequency)),
         nextDue: billsDue([b], today, addDays(today, 400))[0]?.due ?? null,
         paidFrom: from ? `${from.id} (${from.name})` : 'not assigned',
+        comesOutOf: billAccount(b, mp.billsAccounts.length > 0),
         ...(b.autopay ? { autopay: true } : {}),
       };
     }),
@@ -206,10 +240,10 @@ export function advisorContext(
       status: mp.billMatches.has(billKey(b.bill.id, b.due)) ? 'cleared at the bank' : b.paid ? 'paid' : b.due < today ? 'overdue' : 'upcoming',
     })),
     otherIncome: budget.incomes.map((i) => ({ name: i.name, amount: r(i.amount), often: freq(i.recurrence.frequency) })),
-    setAsides: (budget.setAsides ?? []).filter((s) => s.amount > 0).map((s) => ({ name: s.name, perMonth: r(s.amount) })),
+    setAsides: (budget.setAsides ?? []).filter((s) => s.amount > 0).map((s) => ({ name: s.name, perMonth: r(s.amount), keptIn: setAsideAccount(s, mp.savingsAccounts.length > 0) })),
     spending: status
       ? {
-          note: 'Card and debit spending outside bills; transfers and card payments left out.',
+          note: 'Card and debit spending outside bills; transfers between their accounts and card payments left out.',
           thisMonthSoFar: status.rows.map((x) => ({ category: x.category, spent: x.spent, ...(x.limit !== null ? { budget: x.limit, left: x.left } : {}), ...(x.projected !== null ? { onPaceFor: x.projected } : {}) })),
           thisMonthTotal: status.spent,
           lastMonth: Object.entries(mp.lastMonth).map(([category, spent]) => ({ category, spent })),

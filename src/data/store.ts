@@ -16,6 +16,7 @@ import { chatFrom, chatTitle, isExpired, MAX_TURNS, pruneChats, type SavedChat }
 import { isDate, localToday } from '../engine/dates';
 import type { BankAccount, BankPrefs, BankSnapshot, BankTxn, BillLink } from '../engine/bank';
 import { dedupeTxns } from '../engine/bank';
+import { ACCOUNT_ROLES, type AccountRole } from '../engine/accounts';
 import { sortRates, type RateChange } from '../engine/rates';
 import { CYCLE_LENGTHS, DEFAULT_CYCLE_LENGTH, resizePattern, type Schedule, type ScheduleDay, type ScheduleSet } from '../engine/schedule';
 import type { DayOverride, DayRecord, DayType, LogEntry, Punch } from '../engine/types';
@@ -207,6 +208,7 @@ function budgetFromDoc(d: DocumentData | undefined): Budget {
       added: isDate(b.added) ? b.added : undefined,
       autopay: b.autopay === true,
       from: typeof b.from === 'string' && b.from ? b.from : undefined,
+      account: b.account === 'bills' || b.account === 'everyday' || b.account === 'card' ? b.account : undefined,
     }];
   });
   const incomes = arr<DocumentData>(d?.incomes).flatMap((x, i): Income[] => {
@@ -221,7 +223,7 @@ function budgetFromDoc(d: DocumentData | undefined): Budget {
       dayEarly: x.dayEarly === true,
     }];
   });
-  const setAsides = arr<DocumentData>(d?.setAsides).map((x, i): SetAside => ({ id: typeof x.id === 'string' ? x.id : `s${i}`, name: typeof x.name === 'string' ? x.name : '', amount: num(x.amount) }));
+  const setAsides = arr<DocumentData>(d?.setAsides).map((x, i): SetAside => ({ id: typeof x.id === 'string' ? x.id : `s${i}`, name: typeof x.name === 'string' ? x.name : '', amount: num(x.amount), account: x.account === 'savings' || x.account === 'everyday' ? x.account : undefined }));
   const dates = arr<DocumentData>(d?.dates).flatMap((x, i): ImportantDate[] => {
     const holiday = HOLIDAYS.find((h) => h.id === x.holiday)?.id;
     if (!holiday && !isDate(x.date)) return [];
@@ -286,6 +288,9 @@ export function watchBankPrefs(uid: string, onData: (p: BankPrefs) => void, onEr
       const d = snap.data();
       onData({
         checkingAccount: str(d?.checkingAccount) || null,
+        accountRoles: Object.fromEntries(
+          Object.entries((d?.accountRoles ?? {}) as Record<string, unknown>).filter((e): e is [string, AccountRole] => ACCOUNT_ROLES.some((r) => r.value === e[1])),
+        ),
         byTxn: strMap(d?.byTxn),
         rules: strMap(d?.rules),
         custom: arr<unknown>(d?.custom).filter((c): c is string => typeof c === 'string' && !!c),

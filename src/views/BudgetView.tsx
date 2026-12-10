@@ -7,6 +7,7 @@ import { billFromRecurring, type Recurring } from '../engine/recurring';
 import MonthPlanCard from '../ui/MonthPlanCard';
 import RepeatingCard from '../ui/RepeatingCard';
 import SafeToSpendCard from '../ui/SafeToSpendCard';
+import TransferPlanCard from '../ui/TransferPlanCard';
 import SpendingCard from '../ui/SpendingCard';
 import { href } from '../ui/route';
 
@@ -42,9 +43,18 @@ export default function BudgetView() {
         </section>
       )}
       {bankOn && !checking && (
-        <p className="muted small">Pick your checking account in <a href={href({ view: 'settings', section: 'bank' })}>Settings → Bank</a> to see what's safe to spend.</p>
+        <p className="muted small">Set which account is Everyday in <a href={href({ view: 'settings', section: 'bank' })}>Settings → Bank connection</a> to see what's safe to spend.</p>
       )}
-      {safe && checking && <SafeToSpendCard s={safe} accountName={checking.name} hasBudgets={!!status?.budgeted} />}
+      {safe && checking && <SafeToSpendCard s={safe} accountName={checking.name} hasBudgets={!!status?.budgeted} hasBillsAccount={mp.billsAccounts.length > 0} />}
+      {mp.transfers && (
+        <TransferPlanCard
+          plan={mp.transfers}
+          coverage={mp.coverage}
+          billsAccounts={mp.billsAccounts}
+          savingsAccounts={mp.savingsAccounts}
+          next={Number(mp.payday.slice(8)) < 12 ? 'check1' : 'check2'}
+        />
+      )}
       {status && (
         <SpendingCard
           status={status}
