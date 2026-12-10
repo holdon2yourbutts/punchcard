@@ -4,7 +4,7 @@ import { advisorContext, suggestionContext } from '../data/advisorContext';
 import { askAdvisor, NeedsConfirm, suggestQuestions, type AdvisorAnswer, type ChatTurn } from '../data/aiApi';
 import type { useMoney } from '../data/useMoney';
 import { usePaychecks } from '../data/usePaychecks';
-import { deleteChat, saveChat, saveSuggestions, watchChats, watchSuggestions, type Suggestions } from '../data/store';
+import { deleteChat, markSuggestionUsed, saveChat, saveSuggestions, watchChats, watchSuggestions, type Suggestions } from '../data/store';
 import { useUserData } from '../data/userData';
 import { categoryList } from '../engine/bank';
 import { isDate } from '../engine/dates';
@@ -208,7 +208,8 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
     // Made from whatever the numbers are once loaded; later changes wait for tomorrow (or a dates change).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, basis, uid]);
-  const chips = suggested?.items.length ? suggested.items : STARTERS;
+  // A picked suggestion isn't offered again until the next set is made.
+  const chips = (suggested?.items.length ? suggested.items : STARTERS).filter((s) => !suggested?.used?.includes(s));
 
   /** Asks `text` after the conversation `base` (`confirmed`: they've agreed to go past the cost warning). */
   const send = (text: string, base: Turn[] = turns, confirmed = false) => {
@@ -457,7 +458,10 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
       {turns.length === 0 && !confirm && !showHistory && (
         <div className="chips">
           {chips.map((s) => (
-            <button key={s} type="button" className="chip" disabled={busy} onClick={() => send(s)}>{s}</button>
+            <button key={s} type="button" className="chip" disabled={busy} onClick={() => {
+              markSuggestionUsed(uid, s).catch((e) => console.error('suggestion not marked', e));
+              send(s);
+            }}>{s}</button>
           ))}
         </div>
       )}

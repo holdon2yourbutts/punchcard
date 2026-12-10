@@ -6,9 +6,9 @@
 //   users/{uid}/days/{YYYY-MM-DD}  DayRecord: punches, entries, optional override
 //   users/{uid}/config/bank        BankPrefs: which account is checking
 //   users/{uid}/bank/snapshot      BankSnapshot: balances and transactions, written by Cloud Functions (functions/)
-//   users/{uid}/config/suggestions The day's suggested questions for Ask Claude: basis, items, made (ms)
+//   users/{uid}/config/suggestions The day's suggested questions for Ask Claude: basis, items, made (ms), used (picked)
 //   users/{uid}/advisorChats/{id}  Ask Claude conversations: title, updated (ms), turns; deleted 30 days after the last message
-import { collection, deleteDoc, deleteField, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, type DocumentData } from 'firebase/firestore';
+import { arrayUnion, collection, deleteDoc, deleteField, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, type DocumentData } from 'firebase/firestore';
 import type { Payslip, Payslips } from '../engine/payslips';
 import { DATE_KINDS, HOLIDAYS, type ImportantDate } from '../engine/importantDates';
 import { db } from '../firebase';
@@ -356,6 +356,8 @@ export interface Suggestions {
   basis: string;
   items: string[];
   made: number;
+  /** Suggestions already picked: they're not offered again until new ones are made. */
+  used?: string[];
 }
 
 export function watchSuggestions(uid: string, onData: (s: Suggestions | null) => void, onError: (e: Error) => void) {
@@ -363,8 +365,8 @@ export function watchSuggestions(uid: string, onData: (s: Suggestions | null) =>
     doc(db, 'users', uid, 'config', 'suggestions'),
     (snap) => {
       const d = snap.data();
-      const items = arr<unknown>(d?.items).filter((x): x is string => typeof x === 'string' && !!x.trim());
-      onData(d && items.length ? { basis: str(d.basis), items, made: num(d.made) } : null);
+      const strings = (v: unknown) => arr<unknown>(v).filter((x): x is string => typeof x === 'string' && !!x.trim());
+      onData(d ? { basis: str(d.basis), items: strings(d.items), made: num(d.made), used: strings(d.used) } : null);
     },
     onError,
   );
@@ -372,6 +374,11 @@ export function watchSuggestions(uid: string, onData: (s: Suggestions | null) =>
 
 export function saveSuggestions(uid: string, s: Suggestions): Promise<void> {
   return setDoc(doc(db, 'users', uid, 'config', 'suggestions'), s);
+}
+
+/** Mark a suggestion as picked, on every device. */
+export function markSuggestionUsed(uid: string, text: string): Promise<void> {
+  return setDoc(doc(db, 'users', uid, 'config', 'suggestions'), { used: arrayUnion(text) }, { merge: true });
 }
 
 // ---- Offline-aware writes ----
