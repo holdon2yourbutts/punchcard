@@ -1,4 +1,4 @@
-// Claude in Punchcard: categorizing bank transactions, and a budgeting advisor to chat with.
+// Claude in Punchcard: categorizing bank transactions, reading receipts, and a budgeting advisor to chat with.
 //
 // The Anthropic API key is a Cloud Functions secret (firebase functions:secrets:set ANTHROPIC_API_KEY): it never
 // reaches the app. The app sends what Claude needs (merchant descriptions, or a summary of its own numbers);
@@ -303,6 +303,8 @@ What to do:
 - Paying bills from paychecks: each bill has a "nextDue" date and "paidFrom" (check1 = the paycheck around the 5th, check2 = around the 20th, or an other-income id); "forecast.months[].paychecks" gives the exact dates each check lands. A bill should come out of the most recent paycheck that lands before it's due, so the money is there in time: a bill due the 1st–4th comes from the previous month's 20th check, one due between the 5th and 19th from the 5th check, one due the 20th or later from the 20th check. Then balance the two: if one paycheck carries much more than the other, move bills whose due dates allow it, or say how much to hold back from the lighter check for the heavier one. When a bill comes due before the check that should cover it lands (e.g. rent on the 1st paid from the 20th check), say how much to keep in checking from that check. For "how much should I save for next month's bills", add up next month's bills by which check covers them, and point out any month in the forecast with a large yearly bill to start saving for early (amount ÷ paychecks until then).
 - Moving money between accounts: when they ask how much to move from a check, use "accountPlan". Bills fund at their monthly amount (a yearly bill is 1/12 each month) so the Bills account builds up ahead of big bills; when the Bills account is new or short, say how much to move in now to catch up, and suggest a small cushion (about half a month of its bills) once it's caught up. If a check's move would leave too little in Everyday for spending until the next check, say so and suggest moving a bill to the other check. Suggest recurring transfers dated the day each check lands. They can change which account a bill comes out of on Bills & income, and set roles in Settings → Bank connection.
 - The snapshot includes their recent transactions (about 90 days, one per line). Use them to answer specific questions (what they spent at a place, what a charge was, how often they eat out) and to point at real merchants when suggesting cuts. Totals by category are already worked out in "spending": use those rather than adding up lines yourself. Card and account numbers are blanked out; don't ask for them.
+- "household" (when filled in) is who they support: their age, relationship, children with ages, other dependents, and notes in their words. Plan with it: children mean a bigger emergency fund and that life and disability insurance matter (mention them when relevant, not every answer); expect costs to change with age (diapers and formula, then childcare or preschool, school costs, activities) and flag the next change before it hits; a baby on the way ("due in N months") is a reason to build savings and plan for leave. If the partner has income the app doesn't see, the plan only covers what's in the app; say so when it matters. Don't repeat their personal details back unnecessarily.
+- "receipts" lists items from receipts they scanned, with the categories the charge was split into. Use them for item-level questions (how much on diapers, formula, household supplies) and to suggest specific cuts or cheaper swaps (store brand, bulk, subscribe-and-save) with amounts. Receipts cover only what they scanned: when estimating a monthly total from them, say it's based on the receipts scanned and how many.
 - "importantDates" lists birthdays, anniversaries and holidays they spend on, with "paychecksBefore" (paychecks landing before the date). When they ask about one, plan the saving across those paychecks; if it's too close to save for comfortably, say what fits in the checks left or what to trim. If there's no amount, ask what they'd like to spend or suggest one from their budget.
 - When drafting budgets, base them on their recent spending, trim where there's room, and make sure budgets + bills + set-asides fit in base take-home pay. Use their category names; you may add a new one if it clearly helps.
 
@@ -332,6 +334,83 @@ export const aiAdvisor = onCall({ secrets: [anthropicKey], timeoutSeconds: 300, 
   });
 });
 
+// ---- Receipts ----
+
+const RECEIPT_SCHEMA = {
+  type: 'object',
+  properties: {
+    readable: { type: 'boolean', description: 'False when the image isn’t a receipt or order, or is too blurry to read the items.' },
+    store: { type: 'string', description: 'Store or seller name, short and readable ("Target", "Amazon").' },
+    date: { type: 'string', description: 'Purchase date as YYYY-MM-DD, or empty when not shown.' },
+    total: { type: 'number', description: 'The total charged (after tax, fees and discounts, including any tip written in), in dollars.' },
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'A readable item name: expand receipt abbreviations when you’re confident ("PAMP SWDLR 3" → "Pampers Swaddlers size 3"); keep the brand.' },
+          amount: { type: 'number', description: 'What the line cost after its own discounts; negative for an order-wide coupon or discount line.' },
+          category: { type: 'string' },
+        },
+        required: ['name', 'amount', 'category'],
+        additionalProperties: false,
+      },
+    },
+    note: { type: 'string', description: 'One short sentence when something needs a look (cut off, hard to read, total doesn’t add up); else empty.' },
+  },
+  required: ['readable', 'store', 'date', 'total', 'items', 'note'],
+  additionalProperties: false,
+};
+
+const RECEIPT_SYSTEM = `You read a photo of a shopping receipt (or a screenshot of an online order) for a personal budgeting app, list what was bought, and put each item in a spending category. The app splits the bank charge across those categories, so the person can see, for example, how much of a Target run was baby items versus groceries.
+
+- List every purchased item line with its price. Multiples ("2 @ 4.99") are one line with the line total. Apply a discount printed under an item to that item. Leave out subtotal, tax, fees, tip, payment and change lines: the app spreads tax and fees across the items itself. An order-wide coupon is its own line with a negative amount.
+- Categories: use the person's categories (listed) where one fits. You may also use these when they fit better than anything listed: "Baby & kids" (diapers, wipes, formula, baby food, kids' clothes and toys), "Household" (cleaning, paper goods, kitchen and home supplies), "Personal care", "Health" (medicine, vitamins, first aid), "Pets", "Clothing". Food and drink to eat at home is Groceries. Never put items in "Not spending".
+- Past choices: "remembered" maps item names they categorized before to a category; follow it for the same item.
+- If household info says they have young children, baby items are likely theirs; otherwise still categorize by what the item is.
+- Read the total actually charged. If you can't read items well, still return what you can and say so in note.`;
+
+export const aiReceipt = onCall({ secrets: [anthropicKey], timeoutSeconds: 180, memory: '512MiB' }, async (req) => {
+  const uid = requireUser(req);
+  const d = req.data ?? {};
+  const image = typeof d.image === 'string' ? d.image : '';
+  const mediaType = ['image/jpeg', 'image/png', 'image/webp'].includes(d.mediaType) ? d.mediaType : 'image/jpeg';
+  if (!image || image.length > 7_000_000 || !/^[A-Za-z0-9+/=]+$/.test(image.slice(0, 200))) throw new HttpsError('invalid-argument', 'That photo didn’t come through. Try taking it again.');
+  const categories = (Array.isArray(d.categories) ? d.categories : []).map((c) => str(c, 60)).filter(Boolean).slice(0, 60);
+  const remembered = Object.fromEntries(Object.entries(d.remembered && typeof d.remembered === 'object' ? d.remembered : {}).slice(0, 300).map(([k, v]) => [str(k, 80), str(v, 60)]));
+  const kids = d.youngKids === true;
+  await spend(uid, { confirmed: d.confirm === true });
+  const res = await ask({
+    system: [{ type: 'text', text: RECEIPT_SYSTEM }],
+    effort: 'medium',
+    maxTokens: 12000,
+    schema: RECEIPT_SCHEMA,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: mediaType, data: image } },
+          { type: 'text', text: `Today is ${pacificDay()}.\nTheir categories: ${JSON.stringify(categories)}\nRemembered: ${JSON.stringify(remembered)}${kids ? '\nHousehold: they have young children.' : ''}` },
+        ],
+      },
+    ],
+  });
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 100) / 100 : 0);
+  const items = (Array.isArray(res?.items) ? res.items : [])
+    .map((x) => ({ name: str(x?.name, 100).trim(), amount: num(x?.amount), category: str(x?.category, 60).trim() || 'Other' }))
+    .filter((x) => x.name && x.amount !== 0)
+    .map((x) => (x.category === 'Not spending' ? { ...x, category: 'Other' } : x))
+    .slice(0, 150);
+  return {
+    readable: res?.readable !== false && items.length > 0,
+    store: str(res?.store, 60).trim(),
+    date: /^\d{4}-\d{2}-\d{2}$/.test(res?.date ?? '') ? res.date : '',
+    total: num(res?.total),
+    items,
+    note: str(res?.note, 300).trim(),
+  };
+});
+
 // ---- Suggested questions ----
 
 const SUGGEST_SCHEMA = {
@@ -354,6 +433,7 @@ What's useful right now:
 - Money now: checking or safe-to-spend running low before the next paycheck, a big bill coming, a category over budget or on pace to go over, spending well above last month.
 - Accounts: when "accountPlan.billsAccountNow.shortBy" is above 0, a question about catching up the Bills account; around a payday, what to move to Bills and Savings from it. No Bills or Savings account yet but bills listed: an occasional question about starting a bills account ("How much should go to a bills account from each check?").
 - Safety net: a credit card balance being carried ("safeToSpend.owedOnCards"), little or nothing in Savings compared with a month of bills, or spending above income in the forecast: an occasional question about it ("How do I pay off my $800 card balance?", "How big should my emergency fund be?").
+- Household: with children listed, an occasional question about what they cost or what's coming (e.g. "How much do we spend on baby stuff a month?" when receipts show baby items, or preparing for daycare). Nothing about personal info they haven't filled in.
 - Paychecks coming: what the next check needs to cover, how much to hold back for bills before the one after, a tight month ahead in the forecast.
 - If nothing stands out, a useful planning question for their situation (budgets if they have none, a goal, where to cut).
 

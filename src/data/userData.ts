@@ -7,6 +7,7 @@ import type { TaxSettings } from '../engine/taxes';
 import type { Budget } from '../engine/budget';
 import type { Payslip, Payslips } from '../engine/payslips';
 import type { BankPrefs, BankSnapshot } from '../engine/bank';
+import type { Split, Splits } from '../engine/splits';
 
 export interface UserData {
   uid: string;
@@ -35,6 +36,11 @@ export interface UserData {
   bankAll: BankSnapshot | null;
   bankPrefs: BankPrefs;
   saveBankPrefs: (prefs: BankPrefs) => Promise<void>;
+  /** Charges split across categories, by transaction id. */
+  splits: Splits;
+  /** Stamps when it was saved. */
+  saveSplit: (split: Omit<Split, 'saved'>) => Promise<void>;
+  deleteSplit: (txnId: string) => Promise<void>;
 }
 
 export const UserDataContext = createContext<UserData | null>(null);

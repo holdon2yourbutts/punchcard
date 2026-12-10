@@ -5,10 +5,11 @@ import { PAY_CODES } from '../engine/payCodes';
 import { getPayPeriod, shiftPayPeriod } from '../engine/payPeriod';
 import type { RateChange } from '../engine/rates';
 import { resolveSchedules, type ScheduleSet } from '../engine/schedule';
-import { saveBankPrefs, saveBudget, savePayslip, saveRates, saveSchedules, saveTax, watchBank, watchBankPrefs, watchBudget, watchProfile, watchSchedules } from './store';
+import { deleteSplit, saveSplit, watchSplits, saveBankPrefs, saveBudget, savePayslip, saveRates, saveSchedules, saveTax, watchBank, watchBankPrefs, watchBudget, watchProfile, watchSchedules } from './store';
 import { NO_CHOICES, type BankPrefs, type BankSnapshot } from '../engine/bank';
 import type { Budget } from '../engine/budget';
 import type { Payslips } from '../engine/payslips';
+import type { Splits } from '../engine/splits';
 import type { TaxSettings } from '../engine/taxes';
 import { useLiveDays } from './useLiveDays';
 import { UserDataContext, type UserData } from './userData';
@@ -28,6 +29,7 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
   const [payslips, setPayslips] = useState<Payslips>({});
   const [bank, setBank] = useState<BankSnapshot | null>(null);
   const [bankPrefs, setBankPrefs] = useState<BankPrefs>({ checkingAccount: null, ...NO_CHOICES, billLinks: {}, budgets: {}, ignoredRecurring: [], autoSort: true, claudeChecked: [], autoSorted: null });
+  const [splits, setSplits] = useState<Splits>({});
   const [error, setError] = useState('');
   const today = localToday();
   const range = useMemo(() => dayWindow(today), [today]);
@@ -52,9 +54,11 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
     // Bank data is extra: if it can't load, the rest of the app still works.
     const stopBank = watchBank(uid, setBank, (e) => console.error(e));
     const stopBankPrefs = watchBankPrefs(uid, setBankPrefs, (e) => console.error(e));
+    const stopSplits = watchSplits(uid, setSplits, (e) => console.error(e));
     return () => {
       stopBank();
       stopBankPrefs();
+      stopSplits();
       stopRates();
       stopSchedules();
       stopBudget();
@@ -91,8 +95,11 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
       bankAll: bank,
       bankPrefs,
       saveBankPrefs: (p) => saveBankPrefs(uid, p),
+      splits,
+      saveSplit: (s) => saveSplit(uid, s),
+      deleteSplit: (id) => deleteSplit(uid, id),
     };
-  }, [uid, rates, tax, scheduleSet, budget, payslips, bank, shownBank, bankPrefs, today, live, range]);
+  }, [uid, rates, tax, scheduleSet, budget, payslips, bank, shownBank, bankPrefs, splits, today, live, range]);
 
   if (!value) return error ? <p className="warn">{error}</p> : <p className="muted">Loading…</p>;
   return <UserDataContext.Provider value={value}>{children}</UserDataContext.Provider>;

@@ -455,7 +455,7 @@ main.app { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
 .topbar .back { display: inline-flex; align-items: center; min-height: 44px; padding-right: 8px; text-decoration: none; font-weight: 600; white-space: nowrap; }
 .topbar .back + .page-title { font-size: 1.15rem; }
 .tabbar {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(5, 1fr);
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(4, 1fr);
   padding: 4px max(8px, calc((100vw - 720px) / 2)) env(safe-area-inset-bottom);
   background: color-mix(in srgb, var(--card) 94%, transparent); backdrop-filter: blur(10px); border-top: 1px solid var(--line);
 }
@@ -523,3 +523,44 @@ dialog.sheet[open] { display: flex; animation: sheet-up .22s ease-out; }
 .moves { list-style: none; margin: 0.5rem 0; padding: 0; display: grid; gap: 0.25rem; }
 .moves li.next { border-left: 3px solid var(--accent, #2563eb); padding-left: 0.5rem; }
 .flowlist li.transfer .flow-label { font-style: italic; }
+
+/* Receipts and split charges */
+.receipt, .split-editor { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.receipt h3 { margin: 0 0 6px; font-size: .95rem; }
+.receipt > label { display: block; margin: 6px 0; }
+.receipt > label select { display: block; width: 100%; margin-top: 4px; }
+.receipt-items { width: 100%; margin: 8px 0; }
+.receipt-items td:first-child { word-break: break-word; }
+.receipt-items td:nth-child(2) { white-space: nowrap; text-align: right; }
+.receipt-items select { max-width: 9.5rem; }
+.split-row { align-items: center; margin: 6px 0; }
+.split-row select { flex: 1 1 10rem; }
+.split-row input { width: 7rem; }
+label.block { display: block; margin: 10px 0; }
+label.block textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 4px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: inherit; resize: vertical; }
+
+/* Work tab: Pay · Day · Year · Schedules */
+.subnav { display: flex; gap: 4px; margin: 0 0 10px; padding: 3px; border-radius: 12px; background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.subnav a { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 36px; border-radius: 9px; color: var(--muted); text-decoration: none; font-weight: 600; font-size: .85rem; }
+.subnav a.on { background: var(--card); color: var(--fg); box-shadow: 0 1px 3px rgb(0 0 0 / .12); }
+.subnav a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+/* The day's money quote on first open */
+.quote-splash {
+  position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 18px;
+  padding: max(32px, env(safe-area-inset-top)) 28px max(32px, env(safe-area-inset-bottom)); background: var(--bg); color: var(--fg); text-align: center;
+  opacity: 1; transition: opacity .6s ease; cursor: pointer;
+}
+.quote-splash.fading { opacity: 0; pointer-events: none; }
+.quote-splash figure { margin: 0; max-width: 32rem; animation: quote-in .7s ease both; }
+.quote-splash blockquote { margin: 0; font-size: clamp(1.3rem, 5.5vw, 1.8rem); line-height: 1.35; font-weight: 600; }
+.quote-splash blockquote::before { content: '“'; }
+.quote-splash blockquote::after { content: '”'; }
+.quote-splash figcaption { margin-top: 12px; color: var(--muted); font-size: .95rem; }
+.quote-line { max-width: 26rem; margin: 0; color: var(--accent); font-size: .95rem; animation: quote-in .7s .25s ease both; }
+.quote-skip { position: absolute; bottom: calc(24px + env(safe-area-inset-bottom)); margin: 0; color: var(--muted); font-size: .75rem; }
+@keyframes quote-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .quote-splash { transition: none; }
+  .quote-splash figure, .quote-line { animation: none; }
+}

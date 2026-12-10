@@ -8,6 +8,9 @@ import { usePaychecks } from '../data/usePaychecks';
 import { useUserData } from '../data/userData';
 import { fmtDate, money } from '../ui/format';
 import { href } from '../ui/route';
+import { rememberQuoteThemes } from '../ui/quoteStore';
+import { onPaceOver } from '../engine/spendPlan';
+import { useEffect } from 'react';
 
 /** Days of bills and deposits listed on Home. */
 const SOON_DAYS = 14;
@@ -20,6 +23,18 @@ export default function HomeView() {
   const { today, safe, status, checking, repeating, coverage } = mp;
   const billsShort = !!coverage && coverage.short > 0;
   const bankOn = !!bank && !bank.revoked;
+
+  // What tomorrow's opening quote should be about.
+  const signals = {
+    owed: mp.owed,
+    overBudget: !!status?.rows.some((r) => (r.left !== null && r.left < 0) || onPaceOver(r)),
+    safeNegative: !!safe && safe.amount < 0,
+    billsShort,
+    hasKids: (budget.household?.kids.length ?? 0) > 0,
+    saving: (budget.setAsides ?? []).some((s) => s.amount > 0) || mp.savingsAccounts.length > 0,
+  };
+  const signalKey = JSON.stringify(signals);
+  useEffect(() => rememberQuoteThemes(JSON.parse(signalKey)), [signalKey]);
 
   const period = nextPaycheckPeriod(today);
   const { paychecks } = usePaychecks(period.start, 1);

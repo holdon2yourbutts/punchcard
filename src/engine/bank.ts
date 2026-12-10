@@ -2,6 +2,7 @@
 // paychecks and income landed, what's being spent outside bills, and where the checking balance is headed.
 import { addDays, dayDiff } from './dates';
 import { occurrences, type Bill, type FlowRow } from './budget';
+import type { Split } from './splits';
 
 export interface BankAccount {
   id: string;
@@ -56,6 +57,8 @@ export interface BankPrefs extends CategoryChoices {
   claudeChecked: string[];
   /** What the last morning sort saved, to show and undo. */
   autoSorted: AutoSorted | null;
+  /** Receipt items you put in a category, by item name (src/engine/splits.ts itemKey): used for the next receipt. */
+  itemRules?: Record<string, string>;
 }
 
 export interface AutoSorted {
@@ -350,22 +353,25 @@ export interface Spending {
   byCategory: { category: string; amount: number; count: number }[];
 }
 
-/** Money out from `from` to `to` (inclusive) that isn't a matched bill or Not spending, grouped. */
-export function spending(txns: BankTxn[], from: string, to: string, excludeIds: Set<string>, choices: CategoryChoices = NO_CHOICES): Spending {
+/**
+ * Money out from `from` to `to` (inclusive) that isn't a matched bill or Not spending, grouped. A split charge
+ * (`splits`, by transaction id) counts as its parts.
+ */
+export function spending(txns: BankTxn[], from: string, to: string, excludeIds: Set<string>, choices: CategoryChoices = NO_CHOICES, splits?: Map<string, Split>): Spending {
   const out = txns
     .filter((t) => t.amount < 0 && t.date >= from && t.date <= to && !excludeIds.has(t.id))
-    .map((t) => ({ t, category: categoryOf(t, choices).category }))
+    .flatMap((t) => splits?.get(t.id)?.parts ?? [{ category: categoryOf(t, choices).category, amount: -t.amount }])
     .filter((x) => x.category !== NOT_SPENDING);
   const byCat = new Map<string, { amount: number; count: number }>();
-  for (const { t, category } of out) {
+  for (const { category, amount } of out) {
     const cat = byCat.get(category) ?? { amount: 0, count: 0 };
-    cat.amount += -t.amount;
+    cat.amount += amount;
     cat.count++;
     byCat.set(category, cat);
   }
   const order = categoryList(choices);
   return {
-    total: round2(out.reduce((s, x) => s - x.t.amount, 0)),
+    total: round2(out.reduce((s, x) => s + x.amount, 0)),
     byCategory: [...byCat.entries()]
       .map(([category, c]) => ({ category, amount: round2(c.amount), count: c.count }))
       .sort((a, b) => (order.indexOf(a.category) + 1 || 99) - (order.indexOf(b.category) + 1 || 99)),

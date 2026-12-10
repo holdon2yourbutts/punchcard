@@ -5,9 +5,7 @@ const LINKS: { to: Route; label: string; sub: string }[] = [
   { to: { view: 'flow' }, label: 'Cash flow', sub: 'Each month’s paychecks and bills, with your balance after each' },
   { to: { view: 'bills' }, label: 'Bills & income', sub: 'What repeats, and which paycheck pays it' },
   { to: { view: 'transactions' }, label: 'Transactions', sub: 'From your bank, with categories' },
-  { to: { view: 'year' }, label: 'Year', sub: 'Pay and hours by month' },
-  { to: { view: 'schedules' }, label: 'Schedules', sub: 'Your rotation and shifts' },
-  { to: { view: 'settings' }, label: 'Settings', sub: 'Pay rate, taxes, bank, important dates' },
+  { to: { view: 'settings' }, label: 'Settings', sub: 'Personal info, pay rate, taxes, bank, important dates' },
 ];
 
 /** Everything that isn't a tab. */

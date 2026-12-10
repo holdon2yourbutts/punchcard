@@ -10,6 +10,8 @@ import type { DayEnv, Paycheck } from '../engine/period';
 import { payTypes } from '../engine/payTypes';
 import { rateOn, sortRates } from '../engine/rates';
 import { upcomingDates } from '../engine/importantDates';
+import { householdContext } from '../engine/household';
+import { receiptLines } from '../engine/splits';
 import { extraWork, forecastMonths, type MonthForecast } from '../engine/workPlan';
 import type { useMoney } from './useMoney';
 
@@ -127,6 +129,7 @@ export function suggestionContext(...args: Parameters<typeof advisorContext>) {
     accountPlan: c.accountPlan,
     spendingThisMonth: c.spending ? { total: c.spending.thisMonthTotal, byCategory: c.spending.thisMonthSoFar, lastMonthTotal: c.spending.lastMonthTotal } : null,
     importantDates: c.importantDates,
+    household: c.household,
     forecast: { note: c.forecast.note, months: c.forecast.months.slice(0, 6) },
     goalsAndShifts: c.work.pickingUpWork,
   };
@@ -151,6 +154,7 @@ export function advisorContext(
       months,
     },
     importantDates: importantDatesContext(mp, budget, months),
+    household: householdContext(budget.household, today),
     payIs: mp.takeHome ? 'take-home (after taxes and deductions)' : 'gross (taxes not set up in the app)',
     accounts: bankOn
       ? bank.accounts.map((a) => ({
@@ -257,7 +261,13 @@ export function advisorContext(
       ? {
           format: 'date [pending] amount (negative = money out) category | description | account. Account and card numbers are blanked out as ••••.',
           since: addDays(today, -TXN_DAYS),
-          lines: transactionLines(bank.transactions, bank.accounts, prefs, addDays(today, -TXN_DAYS)),
+          lines: transactionLines(bank.transactions, bank.accounts, prefs, addDays(today, -TXN_DAYS), mp.splits),
+        }
+      : null,
+    receipts: bankOn && mp.splits.size
+      ? {
+          format: 'date store total: item amount category; … (items from receipts they scanned; the charge is split into these categories in spending)',
+          lines: receiptLines(mp.splits, bank.transactions, addDays(today, -TXN_DAYS), scrubNumbers),
         }
       : null,
   };

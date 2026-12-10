@@ -19,6 +19,7 @@ import BudgetView from './views/BudgetView';
 import ErrorBoundary from './ui/ErrorBoundary';
 import ClaudeSheet from './ui/ClaudeSheet';
 import TabIcon from './ui/TabIcon';
+import QuoteSplash from './ui/QuoteSplash';
 import './App.css';
 
 export default function App() {
@@ -40,13 +41,24 @@ export default function App() {
 
 type View = Route['view'];
 
-const TABS: { view: View; label: string }[] = [
-  { view: 'home', label: 'Home' },
-  { view: 'day', label: 'Day' },
-  { view: 'pay', label: 'Pay' },
-  { view: 'budget', label: 'Budget' },
-  { view: 'more', label: 'More' },
+/** Bottom tabs: `view` is where the tab starts. */
+const TABS: { view: View; label: string; icon: string }[] = [
+  { view: 'home', label: 'Home', icon: 'home' },
+  { view: 'pay', label: 'Work', icon: 'work' },
+  { view: 'budget', label: 'Budget', icon: 'budget' },
+  { view: 'more', label: 'More', icon: 'more' },
 ];
+
+/** The Work tab's pages, in the order of its switcher. */
+const WORK: { view: View; label: string }[] = [
+  { view: 'pay', label: 'Pay' },
+  { view: 'day', label: 'Day' },
+  { view: 'year', label: 'Year' },
+  { view: 'schedules', label: 'Schedules' },
+];
+const isWork = (v: View) => WORK.some((w) => w.view === v);
+/** The last place visited on each page, so the Work switcher goes back to the day or period you were on. */
+const lastOfView = new Map<View, string>();
 
 const TITLES: Record<View, string> = {
   home: 'Home',
@@ -63,7 +75,7 @@ const TITLES: Record<View, string> = {
 };
 
 /** The tab a page belongs to: pages that aren't tabs live under More. */
-const tabOf = (v: View): View => (TABS.some((t) => t.view === v) ? v : 'more');
+const tabOf = (v: View): View => (isWork(v) ? 'pay' : TABS.some((t) => t.view === v) ? v : 'more');
 const titleOf = (r: Route) => (r.view === 'settings' && r.section ? SETTINGS_LABELS[r.section] : TITLES[r.view]);
 /** Where the header's back link goes, for pages a level down. */
 const parentOf = (r: Route): Route | null =>
@@ -113,6 +125,7 @@ function Pages({ route }: { route: Route }) {
   }, [route.view]);
   useEffect(() => {
     lastInTab.set(tabOf(route.view), href(route));
+    lastOfView.set(route.view, href(route));
   });
 
   return (
@@ -125,6 +138,22 @@ function Pages({ route }: { route: Route }) {
         </Activity>
       ))}
     </>
+  );
+}
+
+/** Pay · Day · Year · Schedules, across the top of the Work tab. */
+function WorkSwitcher({ route }: { route: Route }) {
+  return (
+    <nav className="subnav" aria-label="Work">
+      {WORK.map((w) => {
+        const on = w.view === route.view;
+        return (
+          <a key={w.view} href={on ? href({ view: w.view } as Route) : (lastOfView.get(w.view) ?? href({ view: w.view } as Route))} className={on ? 'on' : undefined} aria-current={on ? 'page' : undefined}>
+            {w.label}
+          </a>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -146,7 +175,7 @@ function TabBar({ route }: { route: Route }) {
               if (on && window.location.hash === root) window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           >
-            <TabIcon name={t.view} />
+            <TabIcon name={t.icon} />
             <span>{t.label}</span>
           </a>
         );
@@ -169,12 +198,14 @@ function Shell() {
         {parent && <a className="back" href={href(parent)}>‹ {titleOf(parent)}</a>}
         <h1 className="page-title">{titleOf(route)}</h1>
       </header>
+      {isWork(route.view) && <WorkSwitcher route={route} />}
       {/* key: a different user gets fresh state with none of the previous user's data */}
       <UserDataProvider key={user.uid} uid={user.uid}>
         <Pages route={route} />
         <ClaudeSheet />
       </UserDataProvider>
       <TabBar route={route} />
+      <QuoteSplash />
     </main>
   );
 }

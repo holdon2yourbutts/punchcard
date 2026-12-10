@@ -1,5 +1,6 @@
 // Bills and other income (VA disability, a side job…): what repeats when, and how it lines up with paydays.
 import type { ImportantDate } from './importantDates';
+import type { Household } from './household';
 import { addDays, dayDiff, daysInMonth, parseDate, ymd } from './dates';
 import { isBusinessDay, scheduledPayDate, type PayPeriod } from './payPeriod';
 
@@ -70,6 +71,8 @@ export interface Budget {
   setAsides?: SetAside[];
   /** Birthdays, anniversaries and holidays they plan spending around. */
   dates?: ImportantDate[];
+  /** Personal info: who's in the household (src/engine/household.ts). */
+  household?: Household;
 }
 
 export const EMPTY_BUDGET: Budget = { bills: [], incomes: [] };

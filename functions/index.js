@@ -123,4 +123,4 @@ export const bankDailySync = onSchedule(
 );
 
 // Claude: categorizing transactions and the budgeting advisor.
-export { aiAdvisor, aiCategorize, aiSuggest } from './ai.js';
+export { aiAdvisor, aiCategorize, aiReceipt, aiSuggest } from './ai.js';

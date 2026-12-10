@@ -5,6 +5,9 @@ import { fmtDate, money } from '../ui/format';
 import { href, navigate } from '../ui/route';
 import ClaudeCategorize from '../ui/ClaudeCategorize';
 import AutoSortedNote from '../ui/AutoSortedNote';
+import ReceiptScan from '../ui/ReceiptScan';
+import SplitEditor from '../ui/SplitEditor';
+import { resolveSplits, type Split } from '../engine/splits';
 
 const ALL = '';
 const NEW = '__new__';
@@ -22,7 +25,9 @@ const categoryMode = (pick: string) => pick !== UNLINK && !pick.startsWith(BILL)
  * future) follows, or link them to a bill so the bill shows what was actually paid.
  */
 export default function TransactionsView({ category }: { category?: string }) {
-  const { bank, bankPrefs, saveBankPrefs, budget } = useUserData();
+  const { bank, bankPrefs, saveBankPrefs, budget, splits } = useUserData();
+  /** The charge being split by hand. */
+  const [splitting, setSplitting] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
   /** Days folded shut. */
@@ -50,9 +55,10 @@ export default function TransactionsView({ category }: { category?: string }) {
   const q = search.trim().toLowerCase();
   const links = bankPrefs.billLinks;
   const billName = new Map(budget.bills.map((b) => [b.id, b.name || 'Unnamed bill']));
+  const resolved = resolveSplits(bank.transactions, splits);
   const shown = bank.transactions
-    .map((t) => ({ t, ...categoryOf(t, bankPrefs), link: links[t.id] as BillLink | undefined }))
-    .filter((x) => (category === BILLS ? !!x.link : category ? x.category === category && !x.link : true) && (!q || x.t.description.toLowerCase().includes(q)));
+    .map((t) => ({ t, ...categoryOf(t, bankPrefs), link: links[t.id] as BillLink | undefined, split: resolved.get(t.id) }))
+    .filter((x) => (category === BILLS ? !!x.link : category ? (x.split ? x.split.parts.some((p) => p.category === category) : x.category === category) && !x.link : true) && (!q || x.t.description.toLowerCase().includes(q) || !!x.split?.items?.some((i) => i.name.toLowerCase().includes(q))));
   const pickedBill = pick.startsWith(BILL) ? budget.bills.find((b) => b.id === pick.slice(BILL.length)) : undefined;
   const billDues = pickedBill ? [...new Set(bank.transactions.filter((t) => selected.has(t.id)).map((t) => nearestDue(pickedBill, t.date)))] : [];
   const anyLinked = [...selected].some((id) => links[id]);
@@ -68,7 +74,9 @@ export default function TransactionsView({ category }: { category?: string }) {
   /** Rows that change too, tinted. */
   const tinted = new Set(matching.map((t) => t.id));
   const toggleWord = (w: string) => setPicked(words.includes(w) ? words.filter((x) => x !== w) : [...words, w]);
-  const out = shown.filter((x) => x.t.amount < 0).reduce((s, x) => s - x.t.amount, 0);
+  // In a category, a split charge counts only its part in that category.
+  const out = shown.filter((x) => x.t.amount < 0).reduce((s, x) => s + (category && x.split ? x.split.parts.filter((p) => p.category === category).reduce((a, p) => a + p.amount, 0) : -x.t.amount), 0);
+  const splitTxn = splitting ? bank.transactions.find((t) => t.id === splitting) : undefined;
 
   const toggle = (id: string) => {
     const next = new Set(selected);
@@ -176,6 +184,17 @@ export default function TransactionsView({ category }: { category?: string }) {
           />
         )}
         <ClaudeCategorize txns={bank.transactions} onDone={(m) => { setError(''); setMessage(m); }} />
+        <ReceiptScan onDone={(m) => { setError(''); setMessage(m); }} />
+        {splitTxn && (
+          <SplitEditor
+            key={splitTxn.id}
+            txn={splitTxn}
+            split={resolved.get(splitTxn.id)}
+            category={categoryOf(splitTxn, bankPrefs).category}
+            onDone={(m) => { setError(''); setMessage(m); setSplitting(null); }}
+            onCancel={() => setSplitting(null)}
+          />
+        )}
         {message && <p className="status saved">✓ {message}</p>}
         {error && <p className="warn">{error}</p>}
         {!shown.length && <p className="muted">No transactions{category ? ` in ${category}` : ''}{q ? ` matching "${search}"` : ''}.</p>}
@@ -214,8 +233,8 @@ export default function TransactionsView({ category }: { category?: string }) {
               <span className="fold-arrow" aria-hidden>›</span>
             </summary>
             <ul className="txnlist">
-              {d.items.map(({ t, category: c, source, keyword: k, link }) => (
-                <TxnRow key={t.id} t={t} category={c} source={source} keyword={k} bill={link ? `${billName.get(link.bill) ?? 'Removed bill'} · due ${fmtDate(link.due)}` : undefined} account={accountName.get(t.account) ?? ''} checked={selected.has(t.id)} similar={tinted.has(t.id)} onToggle={() => toggle(t.id)} />
+              {d.items.map(({ t, category: c, source, keyword: k, link, split }) => (
+                <TxnRow key={t.id} t={t} split={split} category={c} source={source} keyword={k} bill={link ? `${billName.get(link.bill) ?? 'Removed bill'} · due ${fmtDate(link.due)}` : undefined} account={accountName.get(t.account) ?? ''} checked={selected.has(t.id)} similar={tinted.has(t.id)} onToggle={() => toggle(t.id)} />
               ))}
             </ul>
           </details>
@@ -270,6 +289,13 @@ export default function TransactionsView({ category }: { category?: string }) {
                 )}
               </div>
             )}
+            {chosen.length === 1 && chosen[0].amount < 0 && (
+              <p className="small">
+                <button type="button" className="code-link" onClick={() => { setSplitting(chosen[0].id); setSelected(new Set()); setPick(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
+                  {resolved.has(chosen[0].id) ? 'Edit this charge’s split…' : 'Split this charge across categories…'}
+                </button>
+              </p>
+            )}
             <div className="row-buttons">
               <button onClick={apply} disabled={!pick}>Apply</button>
               <button className="ghost" onClick={() => setSelected(new Set())}>Cancel</button>
@@ -281,8 +307,9 @@ export default function TransactionsView({ category }: { category?: string }) {
   );
 }
 
-function TxnRow({ t, category, source, keyword, bill, account, checked, similar, onToggle }: {
+function TxnRow({ t, split, category, source, keyword, bill, account, checked, similar, onToggle }: {
   keyword?: string;
+  split?: Split;
   /** Will change along with the selection. */
   similar: boolean;
   t: BankTxn;
@@ -301,8 +328,8 @@ function TxnRow({ t, category, source, keyword, bill, account, checked, similar,
         <span className="flow-main">
           <span className="flow-label">{t.description}</span>
           <span className="muted small">
-            {bill ? <>Pays <strong className="linked-bill">{bill}</strong></> : category}
-            {!bill && (source === 'guess' ? ' (guess)' : source === 'keyword' ? ` ("${keyword}")` : '')}
+            {bill ? <>Pays <strong className="linked-bill">{bill}</strong></> : split ? <>Split{split.source === 'receipt' ? ' (receipt)' : ''}: {split.parts.map((p) => `${p.category} ${money(p.amount)}`).join(' · ')}</> : category}
+            {!bill && !split && (source === 'guess' ? ' (guess)' : source === 'keyword' ? ` ("${keyword}")` : '')}
             {account && ` · ${account}`}
             {t.pending && ' · pending'}
           </span>

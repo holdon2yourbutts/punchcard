@@ -76,3 +76,41 @@ export const askAdvisor = (messages: ChatTurn[], context: unknown, confirm = fal
 /** The day's suggested questions for the chat. `skipped`: near the daily limit, so none were made. */
 export const suggestQuestions = (context: unknown, previous: string[]) =>
   call<{ suggestions: string[]; skipped?: boolean }>('aiSuggest', { context, previous });
+
+export interface ReceiptRead {
+  readable: boolean;
+  store: string;
+  /** YYYY-MM-DD, or '' when the receipt doesn't show one. */
+  date: string;
+  total: number;
+  items: { name: string; amount: number; category: string }[];
+  note: string;
+}
+
+/** Claude reads a receipt photo (a JPEG, base64, no data: prefix) into items with categories. */
+export const readReceipt = (
+  image: string,
+  opts: { categories: string[]; remembered: Record<string, string>; youngKids: boolean },
+  confirm = false,
+) => call<ReceiptRead>('aiReceipt', { image, mediaType: 'image/jpeg', ...opts, confirm });
+
+/**
+ * A photo shrunk for sending: at most 2000 px on its long side, as JPEG, base64 without the data: prefix. Receipt
+ * text stays readable and the upload stays well under a megabyte or two.
+ */
+export async function shrinkPhoto(file: File, maxSide = 2000): Promise<string> {
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error("Couldn't open that photo. Try a JPEG or PNG, or take it again with the camera.");
+  });
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  const g = canvas.getContext('2d');
+  if (!g) throw new Error("Couldn't prepare the photo on this device.");
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, canvas.width, canvas.height);
+  g.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+}

@@ -1,5 +1,6 @@
 // What the app sends Claude: merchant groups to categorize, and checks on what comes back.
 import { categoryOf, descWords, hasKeyword, suggestKeyword, type BankTxn, type CategoryChoices } from './bank';
+import type { Split } from './splits';
 
 export interface MerchantGroup {
   keyword: string;
@@ -74,6 +75,7 @@ export function transactionLines(
   accounts: { id: string; name: string }[],
   choices: CategoryChoices,
   from: string,
+  splits?: Map<string, Split>,
 ): string[] {
   const names = new Map(accounts.map((a) => [a.id, scrubNumbers(a.name)]));
   return txns
@@ -83,7 +85,9 @@ export function transactionLines(
     .map((t) => {
       const amount = (t.amount > 0 ? '+' : '') + t.amount.toFixed(2);
       const account = names.get(t.account);
-      return `${t.date}${t.pending ? ' pending' : ''} ${amount} ${categoryOf(t, choices).category} | ${scrubNumbers(t.description)}${account ? ` | ${account}` : ''}`;
+      const split = splits?.get(t.id);
+      const category = split ? `split (${split.parts.map((p) => `${p.category} ${p.amount.toFixed(2)}`).join(', ')})` : categoryOf(t, choices).category;
+      return `${t.date}${t.pending ? ' pending' : ''} ${amount} ${category} | ${scrubNumbers(t.description)}${account ? ` | ${account}` : ''}`;
     });
 }
 

@@ -7,6 +7,7 @@
 //   users/{uid}/config/bank        BankPrefs: which account is checking
 //   users/{uid}/bank/snapshot      BankSnapshot: balances and transactions, written by Cloud Functions (functions/)
 //   users/{uid}/config/suggestions The day's suggested questions for Ask Claude: basis, items, made (ms), used (picked)
+//   users/{uid}/splits/{txnId}     Split: a charge divided across categories, from a receipt (with its items) or by hand
 //   users/{uid}/advisorChats/{id}  Ask Claude conversations: title, updated (ms), turns; deleted 30 days after the last message
 import { arrayUnion, collection, deleteDoc, deleteField, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, type DocumentData } from 'firebase/firestore';
 import type { Payslip, Payslips } from '../engine/payslips';
@@ -21,6 +22,8 @@ import { sortRates, type RateChange } from '../engine/rates';
 import { CYCLE_LENGTHS, DEFAULT_CYCLE_LENGTH, resizePattern, type Schedule, type ScheduleDay, type ScheduleSet } from '../engine/schedule';
 import type { DayOverride, DayRecord, DayType, LogEntry, Punch } from '../engine/types';
 import type { PaycheckDeduction, TaxSettings } from '../engine/taxes';
+import { RELATIONSHIPS, NOTES_MAX, type Household, type Kid } from '../engine/household';
+import type { ReceiptItem, Split, SplitPart, Splits } from '../engine/splits';
 import { FREQUENCIES, type Bill, type Budget, type Frequency, type Income, type Recurrence, type SetAside } from '../engine/budget';
 
 const userRef = (uid: string) => doc(db, 'users', uid);
@@ -237,7 +240,18 @@ function budgetFromDoc(d: DocumentData | undefined): Budget {
       amount: typeof x.amount === 'number' && x.amount > 0 ? x.amount : undefined,
     }];
   });
-  return { bills, incomes, paycheckDayEarly: d?.paycheckDayEarly === true, setAsides, dates };
+  const h = d?.household as DocumentData | undefined;
+  const household: Household | undefined = h
+    ? {
+        birthYear: typeof h.birthYear === 'number' && h.birthYear > 1900 ? h.birthYear : undefined,
+        relationship: RELATIONSHIPS.find((r) => r.value === h.relationship)?.value,
+        partnerIncome: h.partnerIncome === true,
+        kids: arr<DocumentData>(h.kids).flatMap((k, i): Kid[] => (isDate(k.birthday) ? [{ id: typeof k.id === 'string' ? k.id : `k${i}`, name: typeof k.name === 'string' ? k.name : '', birthday: k.birthday }] : [])),
+        otherDependents: typeof h.otherDependents === 'number' && h.otherDependents > 0 ? Math.round(h.otherDependents) : undefined,
+        notes: typeof h.notes === 'string' && h.notes.trim() ? h.notes.slice(0, NOTES_MAX) : undefined,
+      }
+    : undefined;
+  return { bills, incomes, paycheckDayEarly: d?.paycheckDayEarly === true, setAsides, dates, household };
 }
 
 export function watchBudget(uid: string, onData: (b: Budget) => void, onError: (e: Error) => void) {
@@ -245,7 +259,8 @@ export function watchBudget(uid: string, onData: (b: Budget) => void, onError: (
 }
 
 export function saveBudget(uid: string, budget: Budget): Promise<void> {
-  return setDoc(budgetRef(uid), { ...budget, updatedAt: serverTimestamp() });
+  // JSON round trip drops undefined fields, which Firestore won't store.
+  return setDoc(budgetRef(uid), { ...JSON.parse(JSON.stringify(budget)), updatedAt: serverTimestamp() });
 }
 
 // ---- Bank (SimpleFIN) ----
@@ -311,6 +326,7 @@ export function watchBankPrefs(uid: string, onData: (p: BankPrefs) => void, onEr
                   .map((x) => ({ keyword: x.keyword, category: x.category, merchant: str(x.merchant), count: num(x.count) })),
               }
             : null,
+        itemRules: strMap(d?.itemRules),
         budgets: Object.fromEntries(
           Object.entries((d?.budgets ?? {}) as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]) && e[1] > 0),
         ),
@@ -322,6 +338,47 @@ export function watchBankPrefs(uid: string, onData: (p: BankPrefs) => void, onEr
 
 export function saveBankPrefs(uid: string, prefs: BankPrefs): Promise<void> {
   return setDoc(bankPrefsRef(uid), { ...prefs, updatedAt: serverTimestamp() });
+}
+
+// ---- Split charges ----
+
+const splitsCol = (uid: string) => collection(db, 'users', uid, 'splits');
+
+function splitFrom(id: string, d: DocumentData): Split | null {
+  const parts = arr<DocumentData>(d.parts)
+    .filter((p) => typeof p?.category === 'string' && p.category && typeof p.amount === 'number' && p.amount > 0)
+    .map((p): SplitPart => ({ category: p.category, amount: p.amount }));
+  if (!parts.length || !isDate(d.date)) return null;
+  const items = arr<DocumentData>(d.items)
+    .filter((x) => typeof x?.name === 'string' && typeof x.amount === 'number' && typeof x.category === 'string')
+    .map((x): ReceiptItem => ({ name: x.name, amount: x.amount, category: x.category }));
+  return {
+    txnId: id,
+    date: d.date,
+    total: num(d.total),
+    description: str(d.description),
+    parts,
+    source: d.source === 'receipt' ? 'receipt' : 'manual',
+    store: str(d.store) || undefined,
+    items: items.length ? items : undefined,
+    saved: num(d.saved),
+  };
+}
+
+export function watchSplits(uid: string, onData: (s: Splits) => void, onError: (e: Error) => void) {
+  return onSnapshot(
+    splitsCol(uid),
+    (snap) => onData(Object.fromEntries(snap.docs.flatMap((x) => { const s = splitFrom(x.id, x.data()); return s ? [[x.id, s]] : []; }))),
+    onError,
+  );
+}
+
+export function saveSplit(uid: string, split: Omit<Split, 'saved'>): Promise<void> {
+  return setDoc(doc(db, 'users', uid, 'splits', split.txnId), JSON.parse(JSON.stringify({ ...split, saved: Date.now() })));
+}
+
+export function deleteSplit(uid: string, txnId: string): Promise<void> {
+  return deleteDoc(doc(db, 'users', uid, 'splits', txnId));
 }
 
 // ---- Ask Claude conversations ----
