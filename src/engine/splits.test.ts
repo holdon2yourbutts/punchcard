@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { spending, type BankTxn } from './bank';
-import { applyItemRules, itemKey, partsFromItems, partsValid, receiptCandidates, receiptLines, resolveSplits, type Split } from './splits';
+import { applyItemRules, itemKey, partsFromItems, partsValid, receiptCandidates, receiptLines, resolveSplits, sameTotal, chargeFor, offBankEntries, isOffBank, type Split } from './splits';
 
 const txn = (id: string, date: string, amount: number, description = 'TARGET 00012345'): BankTxn => ({ id, account: 'a', date, amount, description, pending: false });
 const split = (txnId: string, over: Partial<Split> = {}): Split => ({
@@ -14,9 +14,8 @@ describe('partsFromItems', () => {
       { name: 'Diapers', amount: 40, category: 'Baby & kids' },
       { name: 'Wipes', amount: 5, category: 'Baby & kids' },
       { name: 'Milk', amount: 50, category: 'Groceries' },
-      { name: 'Coupon', amount: -5, category: 'Groceries' },
     ], 96.3);
-    expect(parts).toEqual([{ category: 'Baby & kids', amount: 48.15 }, { category: 'Groceries', amount: 48.15 }]);
+    expect(parts).toEqual([{ category: 'Groceries', amount: 50.68 }, { category: 'Baby & kids', amount: 45.62 }]);
     expect(partsValid(parts, 96.3)).toBe(true);
   });
 
@@ -107,5 +106,42 @@ describe('receiptLines', () => {
   it('lists items and scrubs names', () => {
     const lines = receiptLines(new Map([['t1', split('t1', { store: 'Target', items: [{ name: 'Diapers 12345678', amount: 40, category: 'Baby & kids' }] })]]), [txn('t1', '2026-12-03', -142.67)], '2026-11-01', (s) => s.replace(/\d{4,}/g, '••••'));
     expect(lines).toEqual(['2026-12-03 Target $142.67: Diapers •••• $40.00 Baby & kids']);
+  });
+});
+
+describe('receipts ignore negative lines', () => {
+  it('leaves discounts and credits out of the split, still adding up to the charge', () => {
+    const parts = partsFromItems([
+      { name: 'Diapers', amount: 40, category: 'Baby & kids' },
+      { name: 'Milk', amount: 10, category: 'Groceries' },
+      { name: 'Reusable bag credit', amount: -0.05, category: 'Groceries' },
+    ], 54.12);
+    expect(parts).toEqual([{ category: 'Baby & kids', amount: 43.3 }, { category: 'Groceries', amount: 10.82 }]);
+  });
+  it('knows an exact total', () => {
+    expect(sameTotal({ id: 'a', account: 'x', date: '2026-12-03', amount: -54.12, description: '', pending: false }, 54.12)).toBe(true);
+    expect(sameTotal({ id: 'a', account: 'x', date: '2026-12-03', amount: -54.13, description: '', pending: false }, 54.12)).toBe(false);
+  });
+});
+
+describe('receipts without a bank charge', () => {
+  const waiting = { date: '2026-12-08', total: 54.12 };
+  const t = (id: string, date: string, amount: number): BankTxn => ({ id, account: 'a', date, amount, description: 'WALMART', pending: false });
+  it('finds the charge with the same total that posts within the wait', () => {
+    expect(chargeFor(waiting, [t('a', '2026-12-10', -54.12)], new Set())?.id).toBe('a');
+    expect(chargeFor(waiting, [t('a', '2026-12-10', -54.13)], new Set())).toBeUndefined();
+    expect(chargeFor(waiting, [t('a', '2026-12-25', -54.12)], new Set())).toBeUndefined();
+    expect(chargeFor(waiting, [t('a', '2026-12-10', -54.12)], new Set(['a']))).toBeUndefined();
+  });
+  it('counts cash and other-account receipts in spending only, as their parts', () => {
+    const { txns, splits } = offBankEntries([
+      { id: 'c1', status: 'cash', store: 'Farmers market', date: '2026-12-05', total: 20, items: [{ name: 'Apples', amount: 20, category: 'Groceries' }], saved: 1 },
+      { id: 'o1', status: 'other', paidWith: "Partner's Visa", store: 'Target', date: '2026-12-06', total: 30, items: [{ name: 'Diapers', amount: 30, category: 'Baby & kids' }], saved: 1 },
+      { id: 'w1', status: 'waiting', store: 'Costco', date: '2026-12-07', total: 99, items: [{ name: 'Wipes', amount: 99, category: 'Baby & kids' }], saved: 1 },
+    ]);
+    expect(txns.map((x) => x.description)).toEqual(['Farmers market · paid with cash', "Target · paid with Partner's Visa"]);
+    expect(isOffBank(txns[0])).toBe(true);
+    const s = spending(txns, '2026-12-01', '2026-12-31', new Set(), undefined, splits);
+    expect(Object.fromEntries(s.byCategory.map((c) => [c.category, c.amount]))).toEqual({ Groceries: 20, 'Baby & kids': 30 });
   });
 });

@@ -7,7 +7,7 @@ import type { TaxSettings } from '../engine/taxes';
 import type { Budget } from '../engine/budget';
 import type { Payslip, Payslips } from '../engine/payslips';
 import type { BankPrefs, BankSnapshot } from '../engine/bank';
-import type { Split, Splits } from '../engine/splits';
+import type { LooseReceipt, Split, Splits } from '../engine/splits';
 
 export interface UserData {
   uid: string;
@@ -41,6 +41,10 @@ export interface UserData {
   /** Stamps when it was saved. */
   saveSplit: (split: Omit<Split, 'saved'>) => Promise<void>;
   deleteSplit: (txnId: string) => Promise<void>;
+  /** Receipts waiting for their charge, or paid with cash or another account. Newest first. */
+  receipts: LooseReceipt[];
+  saveReceipt: (r: Omit<LooseReceipt, 'saved'>) => Promise<void>;
+  deleteReceipt: (id: string) => Promise<void>;
 }
 
 export const UserDataContext = createContext<UserData | null>(null);

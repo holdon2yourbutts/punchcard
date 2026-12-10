@@ -25,3 +25,11 @@ describe('householdContext', () => {
     expect(c).toEqual({ theirAge: 34, relationship: 'Married', partnerHasOwnIncome: true, children: [{ name: 'Mia', age: '8 months' }], notes: 'Daycare in August' });
   });
 });
+
+describe('partner income', () => {
+  it('passes the monthly amount when they have their own income', () => {
+    const c = householdContext({ relationship: 'married', partnerIncome: true, partnerMonthly: 2400, kids: [] }, '2026-12-10');
+    expect(c).toMatchObject({ partnerHasOwnIncome: true, partnerTakeHomePerMonth: 2400 });
+    expect(householdContext({ relationship: 'married', partnerIncome: false, partnerMonthly: 2400, kids: [] }, '2026-12-10')).not.toHaveProperty('partnerTakeHomePerMonth');
+  });
+});

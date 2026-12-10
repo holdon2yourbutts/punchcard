@@ -8,6 +8,7 @@
 //   users/{uid}/bank/snapshot      BankSnapshot: balances and transactions, written by Cloud Functions (functions/)
 //   users/{uid}/config/suggestions The day's suggested questions for Ask Claude: basis, items, made (ms), used (picked)
 //   users/{uid}/splits/{txnId}     Split: a charge divided across categories, from a receipt (with its items) or by hand
+//   users/{uid}/receipts/{id}     LooseReceipt: a scanned receipt waiting for its charge, or paid with cash or another account
 //   users/{uid}/advisorChats/{id}  Ask Claude conversations: title, updated (ms), turns; deleted 30 days after the last message
 import { arrayUnion, collection, deleteDoc, deleteField, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, type DocumentData } from 'firebase/firestore';
 import type { Payslip, Payslips } from '../engine/payslips';
@@ -23,7 +24,7 @@ import { CYCLE_LENGTHS, DEFAULT_CYCLE_LENGTH, resizePattern, type Schedule, type
 import type { DayOverride, DayRecord, DayType, LogEntry, Punch } from '../engine/types';
 import type { PaycheckDeduction, TaxSettings } from '../engine/taxes';
 import { RELATIONSHIPS, NOTES_MAX, type Household, type Kid } from '../engine/household';
-import type { ReceiptItem, Split, SplitPart, Splits } from '../engine/splits';
+import type { LooseReceipt, ReceiptItem, Split, SplitPart, Splits } from '../engine/splits';
 import { FREQUENCIES, type Bill, type Budget, type Frequency, type Income, type Recurrence, type SetAside } from '../engine/budget';
 
 const userRef = (uid: string) => doc(db, 'users', uid);
@@ -246,6 +247,7 @@ function budgetFromDoc(d: DocumentData | undefined): Budget {
         birthYear: typeof h.birthYear === 'number' && h.birthYear > 1900 ? h.birthYear : undefined,
         relationship: RELATIONSHIPS.find((r) => r.value === h.relationship)?.value,
         partnerIncome: h.partnerIncome === true,
+        partnerMonthly: typeof h.partnerMonthly === 'number' && h.partnerMonthly > 0 ? Math.round(h.partnerMonthly * 100) / 100 : undefined,
         kids: arr<DocumentData>(h.kids).flatMap((k, i): Kid[] => (isDate(k.birthday) ? [{ id: typeof k.id === 'string' ? k.id : `k${i}`, name: typeof k.name === 'string' ? k.name : '', birthday: k.birthday }] : [])),
         otherDependents: typeof h.otherDependents === 'number' && h.otherDependents > 0 ? Math.round(h.otherDependents) : undefined,
         notes: typeof h.notes === 'string' && h.notes.trim() ? h.notes.slice(0, NOTES_MAX) : undefined,
@@ -379,6 +381,42 @@ export function saveSplit(uid: string, split: Omit<Split, 'saved'>): Promise<voi
 
 export function deleteSplit(uid: string, txnId: string): Promise<void> {
   return deleteDoc(doc(db, 'users', uid, 'splits', txnId));
+}
+
+// ---- Receipts without a bank charge ----
+
+const receiptsCol = (uid: string) => collection(db, 'users', uid, 'receipts');
+
+function receiptFrom(id: string, d: DocumentData): LooseReceipt | null {
+  if (!isDate(d.date) || !(typeof d.total === 'number' && d.total > 0)) return null;
+  return {
+    id,
+    status: d.status === 'cash' || d.status === 'other' ? d.status : 'waiting',
+    store: str(d.store),
+    date: d.date,
+    total: d.total,
+    items: arr<DocumentData>(d.items)
+      .filter((x) => typeof x?.name === 'string' && typeof x.amount === 'number' && x.amount > 0 && typeof x.category === 'string')
+      .map((x): ReceiptItem => ({ name: x.name, amount: x.amount, category: x.category })),
+    paidWith: str(d.paidWith) || undefined,
+    saved: num(d.saved),
+  };
+}
+
+export function watchReceipts(uid: string, onData: (r: LooseReceipt[]) => void, onError: (e: Error) => void) {
+  return onSnapshot(
+    receiptsCol(uid),
+    (snap) => onData(snap.docs.flatMap((x) => { const r = receiptFrom(x.id, x.data()); return r ? [r] : []; }).sort((a, b) => b.date.localeCompare(a.date))),
+    onError,
+  );
+}
+
+export function saveReceipt(uid: string, r: Omit<LooseReceipt, 'saved'>): Promise<void> {
+  return setDoc(doc(db, 'users', uid, 'receipts', r.id), JSON.parse(JSON.stringify({ ...r, saved: Date.now() })));
+}
+
+export function deleteReceipt(uid: string, id: string): Promise<void> {
+  return deleteDoc(doc(db, 'users', uid, 'receipts', id));
 }
 
 // ---- Ask Claude conversations ----

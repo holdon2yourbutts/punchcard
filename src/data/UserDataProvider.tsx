@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { addDays, localToday } from '../engine/dates';
 import { DEFAULT_LUNCH, DEFAULT_RULES } from '../engine/defaults';
 import { PAY_CODES } from '../engine/payCodes';
 import { getPayPeriod, shiftPayPeriod } from '../engine/payPeriod';
 import type { RateChange } from '../engine/rates';
 import { resolveSchedules, type ScheduleSet } from '../engine/schedule';
-import { deleteSplit, saveSplit, watchSplits, saveBankPrefs, saveBudget, savePayslip, saveRates, saveSchedules, saveTax, watchBank, watchBankPrefs, watchBudget, watchProfile, watchSchedules } from './store';
+import { deleteReceipt, deleteSplit, saveReceipt, saveSplit, watchReceipts, watchSplits, saveBankPrefs, saveBudget, savePayslip, saveRates, saveSchedules, saveTax, watchBank, watchBankPrefs, watchBudget, watchProfile, watchSchedules } from './store';
 import { NO_CHOICES, type BankPrefs, type BankSnapshot } from '../engine/bank';
 import type { Budget } from '../engine/budget';
 import type { Payslips } from '../engine/payslips';
-import type { Splits } from '../engine/splits';
+import { chargeFor, partsFromItems, resolveSplits, type LooseReceipt, type Splits } from '../engine/splits';
 import type { TaxSettings } from '../engine/taxes';
 import { useLiveDays } from './useLiveDays';
 import { UserDataContext, type UserData } from './userData';
@@ -30,6 +30,7 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
   const [bank, setBank] = useState<BankSnapshot | null>(null);
   const [bankPrefs, setBankPrefs] = useState<BankPrefs>({ checkingAccount: null, ...NO_CHOICES, billLinks: {}, budgets: {}, ignoredRecurring: [], autoSort: true, claudeChecked: [], autoSorted: null });
   const [splits, setSplits] = useState<Splits>({});
+  const [receipts, setReceipts] = useState<LooseReceipt[]>([]);
   const [error, setError] = useState('');
   const today = localToday();
   const range = useMemo(() => dayWindow(today), [today]);
@@ -55,10 +56,12 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
     const stopBank = watchBank(uid, setBank, (e) => console.error(e));
     const stopBankPrefs = watchBankPrefs(uid, setBankPrefs, (e) => console.error(e));
     const stopSplits = watchSplits(uid, setSplits, (e) => console.error(e));
+    const stopReceipts = watchReceipts(uid, setReceipts, (e) => console.error(e));
     return () => {
       stopBank();
       stopBankPrefs();
       stopSplits();
+      stopReceipts();
       stopRates();
       stopSchedules();
       stopBudget();
@@ -72,6 +75,26 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
     const keep = (id: string) => roles[id] !== 'ignore';
     return { ...bank, accounts: bank.accounts.filter((a) => keep(a.id)), transactions: bank.transactions.filter((t) => keep(t.account)) };
   }, [bank, bankPrefs.accountRoles]);
+
+  // A receipt waiting for its charge is attached once a charge with the same total posts: it becomes that charge's split.
+  const attaching = useRef(new Set<string>());
+  useEffect(() => {
+    if (!shownBank || shownBank.revoked) return;
+    const taken = new Set(resolveSplits(shownBank.transactions, splits).keys());
+    for (const r of receipts) {
+      if (r.status !== 'waiting' || attaching.current.has(r.id)) continue;
+      const t = chargeFor(r, shownBank.transactions, taken);
+      if (!t) continue;
+      taken.add(t.id);
+      attaching.current.add(r.id);
+      saveSplit(uid, { txnId: t.id, date: t.date, total: -t.amount, description: t.description, parts: partsFromItems(r.items, -t.amount), source: 'receipt', store: r.store || undefined, items: r.items })
+        .then(() => deleteReceipt(uid, r.id))
+        .catch((e) => {
+          console.error('attaching a receipt failed', e);
+          attaching.current.delete(r.id);
+        });
+    }
+  }, [uid, shownBank, splits, receipts]);
 
   const value = useMemo((): UserData | null => {
     if (!rates || !scheduleSet || !budget) return null;
@@ -98,8 +121,11 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
       splits,
       saveSplit: (s) => saveSplit(uid, s),
       deleteSplit: (id) => deleteSplit(uid, id),
+      receipts,
+      saveReceipt: (r) => saveReceipt(uid, r),
+      deleteReceipt: (id) => deleteReceipt(uid, id),
     };
-  }, [uid, rates, tax, scheduleSet, budget, payslips, bank, shownBank, bankPrefs, splits, today, live, range]);
+  }, [uid, rates, tax, scheduleSet, budget, payslips, bank, shownBank, bankPrefs, splits, receipts, today, live, range]);
 
   if (!value) return error ? <p className="warn">{error}</p> : <p className="muted">Loading…</p>;
   return <UserDataContext.Provider value={value}>{children}</UserDataContext.Provider>;

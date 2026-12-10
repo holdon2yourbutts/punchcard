@@ -21,6 +21,8 @@ export interface Household {
   relationship?: Relationship;
   /** Their partner has income the app doesn't see. */
   partnerIncome?: boolean;
+  /** About what that income brings in a month, take-home; optional. */
+  partnerMonthly?: number;
   kids: Kid[];
   /** Others who depend on their income (a parent, a relative). */
   otherDependents?: number;
@@ -64,6 +66,7 @@ export function householdContext(h: Household | undefined, today: string) {
     ...(h!.birthYear ? { theirAge: year - h!.birthYear } : {}),
     ...(h!.relationship ? { relationship: RELATIONSHIPS.find((r) => r.value === h!.relationship)?.label } : {}),
     ...(h!.relationship && h!.relationship !== 'single' ? { partnerHasOwnIncome: !!h!.partnerIncome } : {}),
+    ...(h!.relationship && h!.relationship !== 'single' && h!.partnerIncome && h!.partnerMonthly ? { partnerTakeHomePerMonth: h!.partnerMonthly } : {}),
     children: kids.map((k) => ({ ...(k.name.trim() ? { name: k.name.trim() } : {}), age: ageText(k.birthday, today) })),
     ...(h!.otherDependents ? { otherDependents: h!.otherDependents } : {}),
     ...(h!.notes?.trim() ? { notes: h!.notes.trim().slice(0, NOTES_MAX) } : {}),

@@ -7,7 +7,7 @@ import { accountRoles, billAccount, billsCoverage, owedOnCards, ownTransfers, tr
 import { billKey, categoryList, matchBillsWithLinks, matchDeposits, spending, type BankAccount, type Expected, type Match } from '../engine/bank';
 import { budgetStatus, safeToSpend, type Upcoming } from '../engine/spendPlan';
 import { findRecurring } from '../engine/recurring';
-import { resolveSplits } from '../engine/splits';
+import { offBankEntries, resolveSplits } from '../engine/splits';
 import { addDays, parseDate, ymd } from '../engine/dates';
 import { getPayPeriod, nextPaycheckPeriod, shiftPayPeriod } from '../engine/payPeriod';
 import type { Paycheck } from '../engine/period';
@@ -24,7 +24,7 @@ export const TREND_CHECKS = 6;
 export const firstCheckPeriod = ([y, m]: [number, number]) => getPayPeriod(addDays(ymd(y, m, 1), -1)).start;
 
 export function useMoney() {
-  const { env, tax, budget, bank, bankPrefs, splits: savedSplits } = useUserData();
+  const { env, tax, budget, bank, bankPrefs, splits: savedSplits, receipts } = useUserData();
   const today = env.today;
   const [y, m] = parseDate(today);
   const { paychecks: monthChecks } = usePaychecks(firstCheckPeriod([y, m]), 2);
@@ -65,8 +65,11 @@ export function useMoney() {
   const transferIds = bankOn ? ownTransfers(bank.transactions) : new Set<string>();
   const ownTxns = bankOn ? bank.transactions.filter((x) => !transferIds.has(x.id)) : [];
   const txns = ownTxns.filter((x) => !x.pending || x.amount < 0);
-  /** Charges split across categories (receipts and by hand), by current transaction id. */
-  const splits = useMemo(() => resolveSplits(bankOn ? bank.transactions : [], savedSplits), [bankOn, bank, savedSplits]);
+  /** Receipts paid with cash or another account: counted in spending only, never in a balance. */
+  const offBank = useMemo(() => offBankEntries(receipts), [receipts]);
+  /** Charges split across categories (receipts and by hand), by current transaction id, plus the paid-another-way receipts. */
+  const splits = useMemo(() => new Map([...resolveSplits(bankOn ? bank.transactions : [], savedSplits), ...offBank.splits]), [bankOn, bank, savedSplits, offBank]);
+  const spendTxns = [...ownTxns, ...offBank.txns];
   const recent = addDays(today, -MATCH_DAYS);
   const billMatches: Map<string, Match> = bankOn
     ? matchBillsWithLinks(
@@ -88,11 +91,11 @@ export function useMoney() {
 
   // ---- Spending against budgets ----
   const notSpending = new Set([...[...billMatches.values()].flatMap((x) => x.txns.map((tx) => tx.id)), ...Object.keys(bankPrefs.billLinks)]);
-  const spent = bankOn ? spending(ownTxns, ymd(y, m, 1), today, notSpending, bankPrefs, splits) : null;
+  const spent = bankOn ? spending(spendTxns, ymd(y, m, 1), today, notSpending, bankPrefs, splits) : null;
   const categories = categoryList(bankPrefs);
   const status = spent ? budgetStatus(spent, bankPrefs.budgets, today, categories) : null;
   const lastMonth: Record<string, number> = bankOn
-    ? Object.fromEntries(spending(ownTxns, ymd(...monthAfter(today, -1), 1), addDays(ymd(y, m, 1), -1), notSpending, bankPrefs, splits).byCategory.map((c) => [c.category, c.amount]))
+    ? Object.fromEntries(spending(spendTxns, ymd(...monthAfter(today, -1), 1), addDays(ymd(y, m, 1), -1), notSpending, bankPrefs, splits).byCategory.map((c) => [c.category, c.amount]))
     : {};
   const repeating = bankOn ? findRecurring(ownTxns, budget.bills, bankPrefs.billLinks, today, bankPrefs.ignoredRecurring) : [];
 
@@ -148,6 +151,6 @@ export function useMoney() {
     bankOn, checking, billMatches, depositMatches,
     spent, categories, status, lastMonth, repeating, safe,
     plan, extraPay, valueOf, baseOf,
-    splits, roles, everyday, billsAccounts, savingsAccounts, cards, owed, transferIds, coverage, transfers, payday,
+    splits, offBankTxns: offBank.txns, roles, everyday, billsAccounts, savingsAccounts, cards, owed, transferIds, coverage, transfers, payday,
   };
 }

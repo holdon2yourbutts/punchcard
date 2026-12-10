@@ -74,6 +74,18 @@ export default function BankSettingsView() {
 
   return (
     <Fold card title="Bank connection" summary={summary}>
+      <div className="about-bank small">
+        <p>
+          <strong>How it works:</strong> Punchcard connects through <strong>SimpleFIN Bridge</strong>, an independent service that links to your
+          banks and credit unions and shares balances and transactions, read-only. You sign in to your banks at SimpleFIN, never in Punchcard, so
+          Punchcard never sees your bank logins and can't move money.
+        </p>
+        <p className="muted">
+          Add or remove banks, fix a bank that needs signing in again, or turn off Punchcard's access in your SimpleFIN account. Changes show up
+          here at the next refresh.
+        </p>
+        <a className="button-link" href="https://bridge.simplefin.org" target="_blank" rel="noreferrer">Open SimpleFIN Bridge ↗</a>
+      </div>
       {!bank ? (
         <>
           <p className="muted small">

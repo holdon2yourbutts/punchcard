@@ -7,7 +7,8 @@ import ClaudeCategorize from '../ui/ClaudeCategorize';
 import AutoSortedNote from '../ui/AutoSortedNote';
 import ReceiptScan from '../ui/ReceiptScan';
 import SplitEditor from '../ui/SplitEditor';
-import { resolveSplits, type Split } from '../engine/splits';
+import { isOffBank, offBankEntries, resolveSplits, type Split } from '../engine/splits';
+import ReceiptsList from '../ui/ReceiptsList';
 
 const ALL = '';
 const NEW = '__new__';
@@ -25,7 +26,7 @@ const categoryMode = (pick: string) => pick !== UNLINK && !pick.startsWith(BILL)
  * future) follows, or link them to a bill so the bill shows what was actually paid.
  */
 export default function TransactionsView({ category }: { category?: string }) {
-  const { bank, bankPrefs, saveBankPrefs, budget, splits } = useUserData();
+  const { bank, bankPrefs, saveBankPrefs, budget, splits, receipts } = useUserData();
   /** The charge being split by hand. */
   const [splitting, setSplitting] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -55,8 +56,11 @@ export default function TransactionsView({ category }: { category?: string }) {
   const q = search.trim().toLowerCase();
   const links = bankPrefs.billLinks;
   const billName = new Map(budget.bills.map((b) => [b.id, b.name || 'Unnamed bill']));
-  const resolved = resolveSplits(bank.transactions, splits);
-  const shown = bank.transactions
+  // Receipts paid with cash or another account show among the charges, by date (not selectable: open them under Receipts).
+  const offBank = offBankEntries(receipts);
+  const resolved = new Map([...resolveSplits(bank.transactions, splits), ...offBank.splits]);
+  const shown = [...bank.transactions, ...offBank.txns]
+    .sort((a, b) => b.date.localeCompare(a.date))
     .map((t) => ({ t, ...categoryOf(t, bankPrefs), link: links[t.id] as BillLink | undefined, split: resolved.get(t.id) }))
     .filter((x) => (category === BILLS ? !!x.link : category ? (x.split ? x.split.parts.some((p) => p.category === category) : x.category === category) && !x.link : true) && (!q || x.t.description.toLowerCase().includes(q) || !!x.split?.items?.some((i) => i.name.toLowerCase().includes(q))));
   const pickedBill = pick.startsWith(BILL) ? budget.bills.find((b) => b.id === pick.slice(BILL.length)) : undefined;
@@ -185,6 +189,7 @@ export default function TransactionsView({ category }: { category?: string }) {
         )}
         <ClaudeCategorize txns={bank.transactions} onDone={(m) => { setError(''); setMessage(m); }} />
         <ReceiptScan onDone={(m) => { setError(''); setMessage(m); }} />
+        <ReceiptsList onDone={(m) => { setError(''); setMessage(m); }} />
         {splitTxn && (
           <SplitEditor
             key={splitTxn.id}
@@ -324,7 +329,7 @@ function TxnRow({ t, split, category, source, keyword, bill, account, checked, s
   return (
     <li className={checked ? 'selected' : similar ? 'similar' : ''}>
       <label className="txn">
-        <input type="checkbox" checked={checked} onChange={onToggle} />
+        <input type="checkbox" checked={checked} onChange={onToggle} disabled={isOffBank(t)} title={isOffBank(t) ? 'Paid outside your bank accounts: open it under the receipts above' : undefined} />
         <span className="flow-main">
           <span className="flow-label">{t.description}</span>
           <span className="muted small">

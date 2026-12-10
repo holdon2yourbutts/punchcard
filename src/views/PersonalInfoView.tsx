@@ -21,6 +21,7 @@ export default function PersonalInfoView() {
     ...h,
     notes: h.notes?.trim() ? h.notes.slice(0, NOTES_MAX) : undefined,
     partnerIncome: h.relationship && h.relationship !== 'single' ? h.partnerIncome : undefined,
+    partnerMonthly: h.relationship && h.relationship !== 'single' && h.partnerIncome && h.partnerMonthly ? h.partnerMonthly : undefined,
     kids: h.kids.map((k) => ({ ...k, name: k.name.trim() })),
   });
   const dirty = JSON.stringify(clean(saved)) !== JSON.stringify(clean(draft));
@@ -74,6 +75,21 @@ export default function PersonalInfoView() {
           <input type="checkbox" checked={!!draft.partnerIncome} onChange={(e) => setDraft({ ...draft, partnerIncome: e.target.checked })} />
           My partner has income that isn't in this app
         </label>
+      )}
+      {draft.relationship && draft.relationship !== 'single' && draft.partnerIncome && (
+        <div className="row">
+          <label>
+            About how much a month (take-home)
+            <input type="number" inputMode="decimal" min="0" step="1" value={draft.partnerMonthly ?? ''} placeholder="$ optional"
+              onChange={(e) => setDraft({ ...draft, partnerMonthly: Number(e.target.value) > 0 ? Math.round(Number(e.target.value) * 100) / 100 : undefined })} />
+          </label>
+        </div>
+      )}
+      {draft.relationship && draft.relationship !== 'single' && draft.partnerIncome && (
+        <p className="muted small">
+          Claude uses this for household questions (like how much the family can save). The app's own numbers, like safe to spend and the forecast, still
+          count only your accounts and pay.
+        </p>
       )}
 
       <h3>Children</h3>

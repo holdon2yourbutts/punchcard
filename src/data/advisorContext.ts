@@ -261,13 +261,13 @@ export function advisorContext(
       ? {
           format: 'date [pending] amount (negative = money out) category | description | account. Account and card numbers are blanked out as ••••.',
           since: addDays(today, -TXN_DAYS),
-          lines: transactionLines(bank.transactions, bank.accounts, prefs, addDays(today, -TXN_DAYS), mp.splits),
+          lines: transactionLines([...bank.transactions, ...mp.offBankTxns], bank.accounts, prefs, addDays(today, -TXN_DAYS), mp.splits),
         }
       : null,
     receipts: bankOn && mp.splits.size
       ? {
-          format: 'date store total: item amount category; … (items from receipts they scanned; the charge is split into these categories in spending)',
-          lines: receiptLines(mp.splits, bank.transactions, addDays(today, -TXN_DAYS), scrubNumbers),
+          format: 'date store total: item amount category; … (items from receipts they scanned; the charge is split into these categories in spending). A store ending "· paid with …" was paid with cash or an account the app doesn\'t track: it counts in spending categories but not in any balance.',
+          lines: receiptLines(mp.splits, [...bank.transactions, ...mp.offBankTxns], addDays(today, -TXN_DAYS), scrubNumbers),
         }
       : null,
   };

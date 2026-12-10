@@ -12,7 +12,7 @@ export interface SplitPart {
 
 export interface ReceiptItem {
   name: string;
-  /** What the line cost after its own discounts; a negative amount is a discount or coupon line. */
+  /** What the line cost; positive (discount, coupon and credit lines are left out). */
   amount: number;
   category: string;
 }
@@ -76,7 +76,7 @@ export function partsValid(parts: SplitPart[], total: number): boolean {
  */
 export function partsFromItems(items: ReceiptItem[], total: number): SplitPart[] {
   const sums = new Map<string, number>();
-  for (const it of items) sums.set(it.category, (sums.get(it.category) ?? 0) + it.amount);
+  for (const it of items.filter((i) => i.amount > 0)) sums.set(it.category, (sums.get(it.category) ?? 0) + it.amount);
   const raw = [...sums.entries()].filter(([, a]) => a > 0);
   const sum = raw.reduce((s, [, a]) => s + a, 0);
   if (!(sum > 0) || !(total > 0)) return [];
@@ -99,6 +99,9 @@ export function applyItemRules(items: ReceiptItem[], rules: Record<string, strin
     return c ? { ...it, category: c } : it;
   });
 }
+
+/** The charge exactly matches the receipt total (to the cent). */
+export const sameTotal = (t: BankTxn, total: number) => cents(-t.amount) === cents(total);
 
 /**
  * Charges a receipt could be for, best first: money out within 7 days of its date (any date when it has none), close
@@ -133,3 +136,57 @@ export function receiptLines(splits: Map<string, Split>, txns: BankTxn[], from: 
 }
 
 export const isSpendingPart = (p: SplitPart) => p.category !== NOT_SPENDING;
+
+// ---- Receipts without a bank charge ----
+
+/**
+ * A receipt not attached to a bank charge: waiting for its charge to post, or paid outside the tracked accounts (cash,
+ * or a card or account the app doesn't see). Saved in users/{uid}/receipts/{id}. Paid-another-way receipts count in
+ * spending categories only; they never touch a balance.
+ */
+export interface LooseReceipt {
+  id: string;
+  status: 'waiting' | 'cash' | 'other';
+  store: string;
+  /** The purchase date (the day it was scanned when the receipt doesn't show one). */
+  date: string;
+  /** Positive. */
+  total: number;
+  items: ReceiptItem[];
+  /** For 'other': what paid, in their words ("Partner's Visa"). */
+  paidWith?: string;
+  /** Epoch ms. */
+  saved: number;
+}
+
+/** How long after the receipt's date a waiting receipt can still find its charge. */
+export const WAIT_DAYS = 10;
+
+/** The charge a waiting receipt is for: same total, from the day before its date to WAIT_DAYS after, closest first. */
+export function chargeFor(receipt: Pick<LooseReceipt, 'date' | 'total'>, txns: BankTxn[], taken: Set<string>): BankTxn | undefined {
+  return txns
+    .filter((t) => t.amount < 0 && !taken.has(t.id) && sameTotal(t, receipt.total) && dayDiff(receipt.date, t.date) >= -1 && dayDiff(receipt.date, t.date) <= WAIT_DAYS)
+    .sort((a, b) => Math.abs(dayDiff(receipt.date, a.date)) - Math.abs(dayDiff(receipt.date, b.date)))[0];
+}
+
+/** "Cash", "Partner's Visa", or "Another account". */
+export const paidWithLabel = (r: Pick<LooseReceipt, 'status' | 'paidWith'>) => (r.status === 'cash' ? 'Cash' : r.paidWith?.trim() || 'Another account');
+
+/**
+ * Paid-another-way receipts as transactions and splits, so spending, Transactions and Ask Claude count them like
+ * split charges. Only for those: never for balances, matching or the running balance.
+ */
+export function offBankEntries(receipts: LooseReceipt[]): { txns: BankTxn[]; splits: Map<string, Split> } {
+  const paid = receipts.filter((r) => r.status !== 'waiting' && r.total > 0);
+  const txns = paid.map((r): BankTxn => ({ id: `r:${r.id}`, account: '', date: r.date, amount: -r.total, description: `${r.store || 'Receipt'} · paid with ${r.status === 'cash' ? 'cash' : paidWithLabel(r)}`, pending: false }));
+  const splits = new Map(
+    paid.map((r): [string, Split] => [
+      `r:${r.id}`,
+      { txnId: `r:${r.id}`, date: r.date, total: r.total, description: r.store, parts: partsFromItems(r.items, r.total), source: 'receipt', store: `${r.store || 'Receipt'} · paid with ${r.status === 'cash' ? 'cash' : paidWithLabel(r)}`, items: r.items, saved: r.saved },
+    ]),
+  );
+  return { txns, splits };
+}
+
+/** A transaction made from a paid-another-way receipt (not from the bank). */
+export const isOffBank = (t: Pick<BankTxn, 'id'>) => t.id.startsWith('r:');
