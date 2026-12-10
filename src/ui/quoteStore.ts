@@ -1,11 +1,10 @@
-// Where the opening quote keeps its state on this device: the day it was last shown, and the themes Home worked out
-// from the money picture (so the next first open can pick a quote before anything loads).
+// The themes Home worked out from the money picture, kept on this device so the next start can pick a quote before
+// anything loads.
 import { quoteThemes, THEME_LINES, type MoneySignals, type QuoteTheme } from '../engine/quotes';
 
-export const SHOWN_KEY = 'punchcard.quote.shown';
 const THEMES_KEY = 'punchcard.quote.themes';
 
-export const readKey = (key: string) => {
+const readKey = (key: string) => {
   try {
     return localStorage.getItem(key);
   } catch {
@@ -13,7 +12,7 @@ export const readKey = (key: string) => {
   }
 };
 
-export const writeKey = (key: string, value: string) => {
+const writeKey = (key: string, value: string) => {
   try {
     localStorage.setItem(key, value);
   } catch {
