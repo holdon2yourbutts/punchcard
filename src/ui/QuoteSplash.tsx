@@ -1,19 +1,17 @@
 import { useEffect, useState } from 'react';
-import { localToday } from '../engine/dates';
 import { pickQuote, THEME_LINES } from '../engine/quotes';
-import { savedThemes } from './quoteStore';
+import { nextOpen, savedThemes } from './quoteStore';
 
 /** The fade into Home after a tap. */
 const FADE_MS = 1600;
 
 /**
- * The day's money quote, over everything each time the app starts (a full close and reopen, not switching back to it);
+ * A money quote (a different one each start), over everything each time the app starts (a full close and reopen, not switching back to it);
  * stays until tapped, then fades into Home.
  */
 export default function QuoteSplash() {
-  const today = localToday();
   const [state, setState] = useState<'show' | 'fading' | 'gone'>('show');
-  const [{ quote, theme }] = useState(() => pickQuote(today, savedThemes()));
+  const [{ quote, theme }] = useState(() => pickQuote(nextOpen(), savedThemes()));
 
   useEffect(() => {
     if (state !== 'fading') return;

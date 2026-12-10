@@ -82,18 +82,25 @@ export function quoteThemes(s: MoneySignals): QuoteTheme[] {
   return [...new Set([...out, 'discipline' as const])];
 }
 
-/** A number from the day, so the pick is the same all day and changes each day. */
-const dayNumber = (day: string) => Math.floor(Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10)) / 86400000);
-
-/**
- * The day's quote: the lead theme on most days, the others in rotation, so it fits without repeating the same few
- * lines. The theme it was picked for comes back too, for the line under it.
- */
-export function pickQuote(day: string, themes: QuoteTheme[]): { quote: Quote; theme: QuoteTheme } {
-  const n = dayNumber(day);
+/** The theme and quote in turn for the nth open, before the no-repeat check. */
+function choose(n: number, themes: QuoteTheme[]): { quote: Quote; theme: QuoteTheme; pool: Quote[]; turn: number } {
   const list = themes.length ? themes : (['discipline'] as QuoteTheme[]);
-  // Two days in three: the lead theme. Otherwise: the next theme in turn.
+  // Two opens in three: the lead theme. Otherwise: the next theme in turn.
   const theme = n % 3 !== 2 || list.length === 1 ? list[0] : list[1 + (Math.floor(n / 3) % (list.length - 1))];
   const pool = QUOTES.filter((q) => q.themes.includes(theme));
-  return { quote: pool[n % pool.length], theme };
+  // Count only this theme's turns, so its quotes come up in order.
+  const turn = list.length === 1 ? n : theme === list[0] ? n - Math.floor((n + 1) / 3) : Math.floor(Math.floor(n / 3) / (list.length - 1));
+  return { quote: pool[turn % pool.length], theme, pool, turn };
+}
+
+/**
+ * The quote for the nth open: the lead theme two opens in three, the others in rotation, and a different quote from
+ * each theme's list each time, so it fits without repeating. The theme it was picked for comes back too, for the line
+ * under it.
+ */
+export function pickQuote(n: number, themes: QuoteTheme[]): { quote: Quote; theme: QuoteTheme } {
+  const { quote, theme, pool, turn } = choose(n, themes);
+  // A quote can fit two themes: skip it if the last open just showed it.
+  const last = n > 0 ? choose(n - 1, themes).quote : null;
+  return { quote: quote === last && pool.length > 1 ? pool[(turn + 1) % pool.length] : quote, theme };
 }

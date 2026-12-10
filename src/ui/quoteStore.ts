@@ -25,6 +25,15 @@ export function rememberQuoteThemes(signals: MoneySignals) {
   writeKey(THEMES_KEY, JSON.stringify(quoteThemes(signals)));
 }
 
+const OPENS_KEY = 'punchcard.quote.opens';
+
+/** Counts this start and returns the count, so each open gets the next quote. */
+export function nextOpen(): number {
+  const n = (Number(readKey(OPENS_KEY)) || 0) + 1;
+  writeKey(OPENS_KEY, String(n));
+  return n;
+}
+
 export function savedThemes(): QuoteTheme[] {
   try {
     const v = JSON.parse(readKey(THEMES_KEY) ?? '[]');
