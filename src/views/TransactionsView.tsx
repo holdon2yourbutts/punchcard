@@ -338,7 +338,7 @@ export default function TransactionsView({ category }: { category?: string }) {
                 const anyHidden = chosen.some(isHiddenTxn);
                 return (
                   <button className="ghost" disabled={sharingBusy} onClick={() => hideFromPartner(chosen, !anyHidden)}>
-                    {anyHidden ? 'Show to partner' : 'Hide from partner'}
+                    {`${anyHidden ? 'Unhide' : 'Hide'} Transaction${chosen.length === 1 ? '' : 's'}`}
                   </button>
                 );
               })()}

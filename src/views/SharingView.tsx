@@ -102,7 +102,7 @@ export default function SharingView() {
           <p className="muted small">
             {hiddenCount
               ? `${hiddenCount} transaction${hiddenCount === 1 ? '' : 's'} hidden from her. `
-              : 'To hide single transactions, select them in Transactions and tap Hide from partner. '}
+              : 'To hide single transactions, select them in Transactions and tap Hide Transaction. '}
             {hiddenCount > 0 && <button type="button" className="code-link" onClick={unhideAll} disabled={busy}>Show them all again</button>}
           </p>
         </Fold>
