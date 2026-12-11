@@ -117,7 +117,8 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
       bank: shownBank,
       bankAll: bank,
       bankPrefs,
-      saveBankPrefs: (p) => saveBankPrefs(uid, p),
+      // Diffed against the copy on screen, so only what this save changed is written.
+      saveBankPrefs: (p) => saveBankPrefs(uid, p, bankPrefs),
       splits,
       saveSplit: (s) => saveSplit(uid, s),
       deleteSplit: (id) => deleteSplit(uid, id),

@@ -52,3 +52,34 @@ describe('spend', () => {
     await expect(spend('u', { confirmed: true })).rejects.toMatchObject({ code: 'resource-exhausted', details: undefined });
   });
 });
+
+describe('pickRules', () => {
+  const txn = (id, description) => ({ id, account: 'a', date: '', amount: -10, description, pending: false });
+  const txns = [txn('1', 'NETFLIX.COM 866-579'), txn('2', 'NETFLIX.COM 866-579'), txn('3', 'JOES CORNER CAFE')];
+  const none = { byTxn: {}, rules: {}, custom: [] };
+  const suggest = [
+    { keyword: 'netflix', category: 'Subscriptions', merchant: 'Netflix' },
+    { keyword: 'joes corner', category: 'Dining', merchant: "Joe's Corner Cafe" },
+  ];
+
+  it('saves rules for merchants still on a guess', async () => {
+    const { pickRules } = await import('./ai.js');
+    const { next, items } = pickRules(suggest, txns, none);
+    expect(next.rules).toMatchObject({ netflix: 'Subscriptions' });
+    expect(items.map((x) => x.keyword)).toContain('netflix');
+  });
+
+  it('keeps a rule they set while Claude was thinking, and drops that suggestion', async () => {
+    const { pickRules } = await import('./ai.js');
+    const theirs = { byTxn: {}, rules: { netflix: 'Entertainment' }, custom: [] };
+    const { next, items } = pickRules(suggest, txns, theirs);
+    expect(next.rules.netflix).toBe('Entertainment');
+    expect(items.map((x) => x.keyword)).not.toContain('netflix');
+  });
+
+  it('leaves a transaction they categorized by hand alone', async () => {
+    const { pickRules } = await import('./ai.js');
+    const { items } = pickRules(suggest, txns, { byTxn: { 1: 'Kids' }, rules: {}, custom: [] });
+    expect(items.map((x) => x.keyword)).not.toContain('netflix');
+  });
+});

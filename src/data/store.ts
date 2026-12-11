@@ -360,11 +360,12 @@ export function watchBankPrefs(uid: string, onData: (p: BankPrefs) => void, onEr
 }
 
 /**
- * Saves only the fields given (each replaced whole). The morning auto-sort writes to this document too, so a full
- * save from a copy loaded before it ran would undo it.
+ * Saves only what changed from `before` (the copy the patch was made from): single rules, budgets and links, and
+ * single categories added or removed. The morning auto-sort writes to this document too, so saving whole maps from
+ * a copy loaded before it ran would undo it.
  */
-export function saveBankPrefs(uid: string, patch: Partial<BankPrefs>): Promise<void> {
-  const { data, fields } = patchData(patch);
+export function saveBankPrefs(uid: string, patch: Partial<BankPrefs>, before?: BankPrefs): Promise<void> {
+  const { data, fields } = patchData(patch, before as unknown as Record<string, unknown> | undefined);
   return setDoc(bankPrefsRef(uid), data, { mergeFields: fields });
 }
 

@@ -168,9 +168,37 @@ const categorize = (categories, groups) =>
 /** Keywords Claude has already been shown, kept so each merchant is sent once (newest last). */
 const MAX_CHECKED = 2000;
 
+/** The category choices in a config/bank document. */
+const choicesFrom = (prefs) => ({ byTxn: prefs.byTxn ?? {}, rules: prefs.rules ?? {}, custom: Array.isArray(prefs.custom) ? prefs.custom : [] });
+
+/**
+ * Which of Claude's suggestions to save on top of `choices`: only rules where every transaction they'd touch is still
+ * on an automatic guess (never over something you chose) and that would change something. Returns the new choices
+ * and what was saved.
+ */
+export function pickRules(suggestions, txns, choices) {
+  let next = choices;
+  const items = [];
+  for (const s of suggestions) {
+    const keyword = usableKeyword(String(s.keyword ?? ''), txns);
+    const category = String(s.category ?? '').trim().slice(0, 40);
+    if (!keyword || !category || items.some((x) => x.keyword === keyword)) continue;
+    const hits = txns.filter((t) => hasKeyword(t.description, keyword));
+    if (!hits.length || hits.some((t) => categoryOf(t, next).source !== 'guess')) continue;
+    if (hits.every((t) => categoryOf(t, next).category === category)) continue;
+    next = assignCategory(next, [], category, keyword, txns);
+    items.push({ keyword, category, merchant: String(s.merchant ?? '').slice(0, 60), count: hits.length });
+  }
+  return { next, items };
+}
+
 /**
  * The morning auto-sort for one person: Claude looks at merchants still on an automatic guess that it hasn't seen,
  * and its rules are saved when every transaction they'd touch is still on a guess. Returns how many rules it saved.
+ *
+ * Claude can take a while, and they may change categories in the app meanwhile. So its answer is applied in a
+ * transaction to a fresh read of their settings: a rule they set while it was thinking is kept, and the suggestion
+ * for that merchant is dropped.
  */
 export async function autoSort(uid) {
   const db = getFirestore();
@@ -186,7 +214,7 @@ export async function autoSort(uid) {
     description: String(t.description ?? ''),
     pending: t.pending === true,
   }));
-  const choices = { byTxn: prefs.byTxn ?? {}, rules: prefs.rules ?? {}, custom: Array.isArray(prefs.custom) ? prefs.custom : [] };
+  const choices = choicesFrom(prefs);
   const checked = new Set(Array.isArray(prefs.claudeChecked) ? prefs.claudeChecked : []);
   // No more than the button sends; the rest wait for the next morning (only the ones sent are marked checked).
   const groups = merchantGroups(txns, choices)
@@ -195,30 +223,24 @@ export async function autoSort(uid) {
   if (!groups.length) return 0;
 
   const answer = await categorize(categoryList(choices), groups);
-  let next = choices;
-  const items = [];
-  for (const s of answer.suggestions ?? []) {
-    const keyword = usableKeyword(String(s.keyword ?? ''), txns);
-    const category = String(s.category ?? '').trim().slice(0, 40);
-    if (!keyword || !category || items.some((x) => x.keyword === keyword)) continue;
-    const hits = txns.filter((t) => hasKeyword(t.description, keyword));
-    // Never over something you chose: every transaction the rule touches must still be on a guess.
-    if (!hits.length || hits.some((t) => categoryOf(t, next).source !== 'guess')) continue;
-    if (hits.every((t) => categoryOf(t, next).category === category)) continue;
-    next = assignCategory(next, [], category, keyword, txns);
-    items.push({ keyword, category, merchant: String(s.merchant ?? '').slice(0, 60), count: hits.length });
-  }
-  const claudeChecked = [...checked, ...groups.map((g) => g.keyword)].slice(-MAX_CHECKED);
-  await prefsRef.set(
-    {
-      rules: next.rules,
-      byTxn: next.byTxn,
-      custom: next.custom,
-      claudeChecked,
-      ...(items.length ? { autoSorted: { day: pacificDay(), items } } : {}),
-    },
-    { merge: true },
-  );
+  const sent = groups.map((g) => g.keyword);
+  // Re-read and write together: if the app saves in between, Firestore runs this again on the newer copy.
+  const items = await db.runTransaction(async (tx) => {
+    const fresh = (await tx.get(prefsRef)).data() ?? {};
+    if (fresh.autoSort === false) return []; // turned off while Claude was thinking
+    const picked = pickRules(answer.suggestions ?? [], txns, choicesFrom(fresh));
+    const freshChecked = Array.isArray(fresh.claudeChecked) ? fresh.claudeChecked : [];
+    const data = {
+      rules: picked.next.rules,
+      byTxn: picked.next.byTxn,
+      custom: picked.next.custom,
+      claudeChecked: [...new Set([...freshChecked, ...sent])].slice(-MAX_CHECKED),
+      ...(picked.items.length ? { autoSorted: { day: pacificDay(), items: picked.items } } : {}),
+    };
+    // Whole fields, built from the copy read in this transaction, so nothing saved in between is lost.
+    tx.set(prefsRef, data, { mergeFields: Object.keys(data) });
+    return picked.items;
+  });
   logger.info('auto-sort', { groups: groups.length, saved: items.length });
   return items.length;
 }
