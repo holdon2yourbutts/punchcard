@@ -1,0 +1,103 @@
+// Sharing with a partner (functions/sharing.js): who shares with this account, the owner's sharing settings, and the
+// partner's read-only bank copy (shared accounts only, hidden transactions removed).
+import { doc, onSnapshot } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
+import type { BankSnapshot } from '../engine/bank';
+import type { Splits } from '../engine/splits';
+import { db, functions } from '../firebase';
+import { bankFromDoc, isMap, splitFrom, str } from './parse';
+import { localToday } from '../engine/dates';
+
+export interface Share {
+  /** The uid whose finances this account may view. */
+  owner: string;
+  ownerEmail: string;
+}
+
+/** Who shares with `email` (read-only), or null. `fromCache`: the answer came from the device, not the server yet. */
+export function watchShareFor(email: string, onData: (s: Share | null, fromCache: boolean) => void, onError: (e: Error) => void) {
+  return onSnapshot(
+    doc(db, 'shares', email.toLowerCase()),
+    { includeMetadataChanges: true },
+    (snap) => {
+      const d = snap.data();
+      onData(d && typeof d.owner === 'string' ? { owner: d.owner, ownerEmail: str(d.ownerEmail) } : null, snap.metadata.fromCache);
+    },
+    onError,
+  );
+}
+
+/** The partner's bank: the owner's shared copy and the splits of what's in it. */
+export function watchSharedBank(owner: string, onData: (bank: BankSnapshot | null, splits: Splits) => void, onError: (e: Error) => void) {
+  return onSnapshot(
+    doc(db, 'users', owner, 'shared', 'bank'),
+    (snap) => {
+      const d = snap.data();
+      if (!d || d.none) return onData(null, {});
+      const splits = isMap(d.splits) ? Object.fromEntries(Object.entries(d.splits).flatMap(([id, s]) => { const x = splitFrom(id, s); return x ? [[id, x]] : []; })) : {};
+      onData(bankFromDoc(d), splits);
+    },
+    onError,
+  );
+}
+
+export interface HiddenTxn {
+  account: string;
+  amount: number;
+  posted: number;
+  pending: boolean;
+}
+
+export interface SharingSettings {
+  partnerEmail: string | null;
+  /** Accounts whose balances and transactions she sees. */
+  accounts: Record<string, boolean>;
+  /** Transactions hidden from her, by id. */
+  hiddenTxns: Record<string, HiddenTxn>;
+}
+
+export const NO_SHARING: SharingSettings = { partnerEmail: null, accounts: {}, hiddenTxns: {} };
+
+export function watchSharing(uid: string, onData: (s: SharingSettings) => void, onError: (e: Error) => void) {
+  return onSnapshot(
+    doc(db, 'users', uid, 'config', 'sharing'),
+    (snap) => {
+      const d = snap.data();
+      onData({
+        partnerEmail: str(d?.partnerEmail) || null,
+        accounts: Object.fromEntries(Object.entries((isMap(d?.accounts) ? d.accounts : {}) as Record<string, unknown>).filter((e): e is [string, boolean] => typeof e[1] === 'boolean')),
+        hiddenTxns: isMap(d?.hiddenTxns) ? (d.hiddenTxns as Record<string, HiddenTxn>) : {},
+      });
+    },
+    onError,
+  );
+}
+
+const call = async (name: string, data: unknown) => {
+  try {
+    await httpsCallable(functions, name)(data);
+  } catch (e) {
+    const msg = (e as { message?: string }).message;
+    throw new Error(msg && msg !== 'internal' ? msg : "Couldn't reach the server. Check your connection and try again.");
+  }
+};
+
+/** Share with this Google account's email, or stop sharing (null). */
+export const setPartner = (email: string | null) => call('shareSet', { email });
+
+/** Switch accounts on or off for her, and hide or unhide transactions. */
+export const updateSharing = (change: { accounts?: Record<string, boolean>; hide?: string[]; unhide?: string[] }) => call('shareUpdate', change);
+
+/**
+ * Whether the owner hid a transaction from the partner (the same test as functions/sharing.js isHidden): by id, or
+ * the posted copy of a hidden pending charge (same account and amount, dated a day before to a week after).
+ */
+export function hiddenFromPartner(t: { id: string; account: string; amount: number; date: string }, hidden: Record<string, HiddenTxn>): boolean {
+  if (hidden[t.id]) return true;
+  return Object.values(hidden).some((h) => {
+    if (!h.pending || h.account !== t.account || Math.abs(h.amount - t.amount) >= 0.005) return false;
+    const from = localToday(new Date((h.posted - 86400) * 1000));
+    const to = localToday(new Date((h.posted + 7 * 86400) * 1000));
+    return t.date >= from && t.date <= to;
+  });
+}

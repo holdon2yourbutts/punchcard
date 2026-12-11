@@ -19,7 +19,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { defineSecret } from 'firebase-functions/params';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
-import { requireUser } from './access.js';
+import { requireMember, requireUser } from './access.js';
 import { assignCategory, categoryList, categoryOf, hasKeyword, merchantGroups, usableKeyword } from './lib/shared.js';
 
 export const anthropicKey = defineSecret('ANTHROPIC_API_KEY');
@@ -339,7 +339,7 @@ Style: written for a phone. Plain text, short paragraphs or "- " bullets, no tab
 Fill budgets only when proposing category limits (the complete set), goal only when proposing a savings plan they could adopt as a monthly set-aside (a fund for a big yearly bill counts), and billPlan only when proposing which paycheck pays which bills (just the bills that change); otherwise leave budgets and billPlan empty and goal null. The reply should describe any proposal, since the app shows the numbers with an Apply button.`;
 
 export const aiAdvisor = onCall({ secrets: [anthropicKey], timeoutSeconds: 300, memory: '512MiB' }, async (req) => {
-  const uid = requireUser(req);
+  const uid = await requireMember(req);
   const d = req.data ?? {};
   const context = str(typeof d.context === 'string' ? d.context : JSON.stringify(d.context ?? {}), 150000);
   const raw = (Array.isArray(d.messages) ? d.messages : []).slice(-30);
@@ -532,7 +532,7 @@ What's useful right now:
 Don't suggest anything their data shows is already handled, and don't repeat yesterday's suggestions unless one is still the most useful. Return only the questions.`;
 
 export const aiSuggest = onCall({ secrets: [anthropicKey], timeoutSeconds: 120, memory: '512MiB' }, async (req) => {
-  const uid = requireUser(req);
+  const uid = await requireMember(req);
   const d = req.data ?? {};
   const context = str(typeof d.context === 'string' ? d.context : JSON.stringify(d.context ?? {}), 60000);
   const previous = (Array.isArray(d.previous) ? d.previous : []).map((p) => str(p, 120)).slice(0, 6);

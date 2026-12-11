@@ -89,7 +89,7 @@ function Actuals({ bill, onUse }: { bill: Bill; onUse: (amount: number) => void 
 }
 
 export default function BillsView() {
-  const { budget, saveBudget, env, bank, bankPrefs } = useUserData();
+  const { budget, saveBudget, env, bank, bankPrefs, readOnly } = useUserData();
   const accounts = bank && !bank.revoked ? bank.accounts : [];
   const roles = accountRoles(bankPrefs, accounts);
   const hasBills = withRole(roles, accounts, 'bills').length > 0;
@@ -163,17 +163,18 @@ export default function BillsView() {
   const markPaidOff = (b: Bill) => setBill(b.id, { paidOff: today, recurrence: { ...b.recurrence, end: today } });
 
   return (
-    <>
+    // A partner sees every bill and income but can't change them.
+    <fieldset className="plain" disabled={readOnly}>
       <Fold card title="Bills" summary={`${plural(running.length, 'bill')} · ≈ ${money(perMonth(running))} a month`}>
         <p className="muted small">≈ {money(perMonth(running))} a month. Tick bills off as paid on Home.</p>
-        <BillScan
+        {!readOnly && <BillScan
           today={today}
           onRead={(bill) => {
             setFresh([...fresh, bill.id]);
             setDraft({ ...draft, bills: [...draft.bills, bill] });
             setMessage('');
           }}
-        />
+        />}
         {running.map((b) => (
           <Fold key={b.id} title={b.name || 'New bill'} summary={`${itemSummary(b.amount, b.recurrence)}${b.autopay ? ' · autopay' : ''}`} open={fresh.includes(b.id)}>
             <div className="row item-fields">
@@ -298,6 +299,6 @@ export default function BillsView() {
         onSave={save}
         onUndo={() => reset(budget)}
       />
-    </>
+    </fieldset>
   );
 }

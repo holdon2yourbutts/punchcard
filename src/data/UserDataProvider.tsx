@@ -12,6 +12,7 @@ import type { Payslips } from '../engine/payslips';
 import { chargeFor, partsFromItems, resolveSplits, type LooseReceipt, type Splits } from '../engine/splits';
 import type { TaxSettings } from '../engine/taxes';
 import { useLiveDays } from './useLiveDays';
+import { watchSharedBank, watchSharing, type SharingSettings } from './sharing';
 import { UserDataContext, type UserData } from './userData';
 
 /** The days kept live: the day before the previous pay period through the end of the next one. */
@@ -20,8 +21,14 @@ function dayWindow(today: string) {
   return { start: addDays(shiftPayPeriod(current, -1).start, -1), end: shiftPayPeriod(current, 1).end };
 }
 
-/** Keeps the user's rates, schedules and nearby days live (from the device copy first, then the server). */
-export function UserDataProvider({ uid, children }: { uid: string; children: ReactNode }) {
+const READ_ONLY = () => Promise.reject(new Error("You're viewing shared finances: they can't be changed here."));
+
+/**
+ * Keeps the user's rates, schedules and nearby days live (from the device copy first, then the server).
+ * `uid` is whose finances are shown; a partner (`readOnly`) sees the owner's, with the bank limited to what's shared,
+ * and has her own Ask Claude chats under `selfUid`.
+ */
+export function UserDataProvider({ uid, selfUid = uid, readOnly = false, children }: { uid: string; selfUid?: string; readOnly?: boolean; children: ReactNode }) {
   const [rates, setRates] = useState<RateChange[] | null>(null);
   const [tax, setTax] = useState<TaxSettings | null>(null);
   const [scheduleSet, setScheduleSet] = useState<ScheduleSet | null>(null);
@@ -31,6 +38,7 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
   const [bankPrefs, setBankPrefs] = useState<BankPrefs>({ checkingAccount: null, ...NO_CHOICES, billLinks: {}, budgets: {}, ignoredRecurring: [], autoSort: true, claudeChecked: [], autoSorted: null });
   const [splits, setSplits] = useState<Splits>({});
   const [receipts, setReceipts] = useState<LooseReceipt[]>([]);
+  const [sharing, setSharing] = useState<SharingSettings | null>(null);
   const [error, setError] = useState('');
   const today = localToday();
   const range = useMemo(() => dayWindow(today), [today]);
@@ -53,12 +61,17 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
     const stopSchedules = watchSchedules(uid, setScheduleSet, fail);
     const stopBudget = watchBudget(uid, setBudget, fail);
     // Bank data is extra: if it can't load, the rest of the app still works.
-    const stopBank = watchBank(uid, setBank, (e) => console.error(e));
+    // A partner reads only the shared copy (shared accounts, hidden transactions left out), splits included.
+    const stopBank = readOnly
+      ? watchSharedBank(uid, (b, s) => { setBank(b); setSplits(s); }, (e) => console.error(e))
+      : watchBank(uid, setBank, (e) => console.error(e));
     const stopBankPrefs = watchBankPrefs(uid, setBankPrefs, (e) => console.error(e));
-    const stopSplits = watchSplits(uid, setSplits, (e) => console.error(e));
+    const stopSplits = readOnly ? () => {} : watchSplits(uid, setSplits, (e) => console.error(e));
+    const stopSharing = readOnly ? () => {} : watchSharing(uid, setSharing, (e) => console.error(e));
     const stopReceipts = watchReceipts(uid, setReceipts, (e) => console.error(e));
     return () => {
       stopBank();
+      stopSharing();
       stopBankPrefs();
       stopSplits();
       stopReceipts();
@@ -66,7 +79,7 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
       stopSchedules();
       stopBudget();
     };
-  }, [uid]);
+  }, [uid, readOnly]);
 
   // Accounts set to Ignore are left out everywhere but Bank connection settings.
   const shownBank = useMemo((): BankSnapshot | null => {
@@ -79,7 +92,7 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
   // A receipt waiting for its charge is attached once a charge with the same total posts: it becomes that charge's split.
   const attaching = useRef(new Set<string>());
   useEffect(() => {
-    if (!shownBank || shownBank.revoked) return;
+    if (readOnly || !shownBank || shownBank.revoked) return;
     const taken = new Set(resolveSplits(shownBank.transactions, splits).keys());
     for (const r of receipts) {
       if (r.status !== 'waiting' || attaching.current.has(r.id)) continue;
@@ -94,40 +107,45 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
           attaching.current.delete(r.id);
         });
     }
-  }, [uid, shownBank, splits, receipts]);
+  }, [uid, readOnly, shownBank, splits, receipts]);
 
   const value = useMemo((): UserData | null => {
     if (!rates || !scheduleSet || !budget) return null;
     const schedules = resolveSchedules(scheduleSet);
+    // A partner can't change anything (firestore.rules enforces it; this keeps the app from trying).
+    const w = <T,>(save: T): T => (readOnly ? (READ_ONLY as T) : save);
     return {
       uid,
+      selfUid,
+      readOnly,
+      sharing,
       rates,
       scheduleSet,
       schedules,
       env: { schedules, rates, today, ctx: { codes: PAY_CODES, rules: DEFAULT_RULES, lunch: DEFAULT_LUNCH } },
       window: { ...live, ...range },
       tax,
-      saveRates: (r) => saveRates(uid, r),
-      saveTax: (t) => saveTax(uid, t),
-      saveScheduleSet: (s) => saveSchedules(uid, s),
+      saveRates: w((r) => saveRates(uid, r)),
+      saveTax: w((t) => saveTax(uid, t)),
+      saveScheduleSet: w((s) => saveSchedules(uid, s)),
       budget,
       // Bills are diffed against the copy on screen, so only what this save changed is written.
-      saveBudget: (b) => saveBudget(uid, b, budget),
+      saveBudget: w((b) => saveBudget(uid, b, budget)),
       payslips,
-      savePayslip: (start, slip) => savePayslip(uid, start, slip),
+      savePayslip: w((start, slip) => savePayslip(uid, start, slip)),
       bank: shownBank,
       bankAll: bank,
       bankPrefs,
       // Diffed against the copy on screen, so only what this save changed is written.
-      saveBankPrefs: (p) => saveBankPrefs(uid, p, bankPrefs),
+      saveBankPrefs: w((p) => saveBankPrefs(uid, p, bankPrefs)),
       splits,
-      saveSplit: (s) => saveSplit(uid, s),
-      deleteSplit: (id) => deleteSplit(uid, id),
+      saveSplit: w((s) => saveSplit(uid, s)),
+      deleteSplit: w((id) => deleteSplit(uid, id)),
       receipts,
-      saveReceipt: (r) => saveReceipt(uid, r),
-      deleteReceipt: (id) => deleteReceipt(uid, id),
+      saveReceipt: w((r) => saveReceipt(uid, r)),
+      deleteReceipt: w((id) => deleteReceipt(uid, id)),
     };
-  }, [uid, rates, tax, scheduleSet, budget, payslips, bank, shownBank, bankPrefs, splits, receipts, today, live, range]);
+  }, [uid, selfUid, readOnly, sharing, rates, tax, scheduleSet, budget, payslips, bank, shownBank, bankPrefs, splits, receipts, today, live, range]);
 
   if (!value) return error ? <p className="warn">{error}</p> : <p className="muted">Loading…</p>;
   return <UserDataContext.Provider value={value}>{children}</UserDataContext.Provider>;

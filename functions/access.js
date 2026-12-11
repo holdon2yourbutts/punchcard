@@ -27,6 +27,21 @@ export function isAllowed(user, allowed) {
   return verified === true && typeof user?.email === 'string' && allowed.has(user.email.toLowerCase());
 }
 
+/**
+ * The caller's uid, if they're on the list or someone on it shares with them (functions/sharing.js): for Ask Claude,
+ * which a partner gets too (with her own daily limit). The bank and the other Claude features stay owner-only.
+ */
+export async function requireMember(req) {
+  if (!req.auth?.uid) throw new HttpsError('unauthenticated', 'Sign in first.');
+  const token = req.auth.token;
+  if (isAllowed(token, parseAllowed(allowedEmails.value()))) return req.auth.uid;
+  if (token?.email_verified === true && typeof token.email === 'string') {
+    const { getFirestore } = await import('firebase-admin/firestore');
+    if ((await getFirestore().doc(`shares/${token.email.toLowerCase()}`).get()).exists) return req.auth.uid;
+  }
+  throw new HttpsError('permission-denied', "This account isn't allowed to use Punchcard's Claude and bank features.");
+}
+
 /** The caller's uid, if they're signed in and on the list; otherwise throws for the app to show. */
 export function requireUser(req) {
   if (!req.auth?.uid) throw new HttpsError('unauthenticated', 'Sign in first.');

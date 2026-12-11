@@ -15,7 +15,7 @@ const newId = () => (crypto.randomUUID?.() ?? String(Date.now() + Math.random())
 
 /** Budgeting in one place: safe to spend, spending against budgets, the monthly plan, repeating charges. */
 export default function BudgetView() {
-  const { budget, saveBudget, bank, bankPrefs, saveBankPrefs } = useUserData();
+  const { budget, saveBudget, bank, bankPrefs, saveBankPrefs, readOnly } = useUserData();
   const mp = useMoney();
   const { today, y, m, safe, checking, status, plan, repeating } = mp;
   const [message, setMessage] = useState('');
@@ -37,12 +37,16 @@ export default function BudgetView() {
       {!bankOn && (
         <section className="card">
           <h2>Budget</h2>
-          <p className="muted">
-            <a href={href({ view: 'settings', section: 'bank' })}>Connect your bank</a> to see what's free until payday, track spending against budgets, and find repeating charges.
-          </p>
+          {readOnly ? (
+            <p className="muted">No bank accounts are shared with you yet.</p>
+          ) : (
+            <p className="muted">
+              <a href={href({ view: 'settings', section: 'bank' })}>Connect your bank</a> to see what's free until payday, track spending against budgets, and find repeating charges.
+            </p>
+          )}
         </section>
       )}
-      {bankOn && !checking && (
+      {bankOn && !checking && !readOnly && (
         <p className="muted small">Set which account is Everyday in <a href={href({ view: 'settings', section: 'bank' })}>Settings → Bank connection</a> to see what's free until payday.</p>
       )}
       {safe && checking && <SafeToSpendCard s={safe} accountName={checking.name} hasBudgets={!!status?.budgeted} hasBillsAccount={mp.billsAccounts.length > 0} cards={mp.cardDue} />}
@@ -63,11 +67,11 @@ export default function BudgetView() {
           categories={mp.categories.filter((c) => c !== NOT_SPENDING)}
           budgets={bankPrefs.budgets}
           lastMonth={mp.lastMonth}
-          onSave={(budgets) => saveBankPrefs({ budgets })}
+          onSave={readOnly ? undefined : (budgets) => saveBankPrefs({ budgets })}
         />
       )}
       {message && <p className={message.startsWith("Couldn't") ? 'warn' : 'muted small'}>{message}</p>}
-      {bankOn && (
+      {bankOn && !readOnly && (
         <RepeatingCard
           items={repeating}
           dismissed={bankPrefs.ignoredRecurring.length}

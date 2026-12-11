@@ -26,7 +26,8 @@ export default function SpendingCard({
   budgets: Budgets;
   /** Last month's spending by category, as a guide when setting limits. */
   lastMonth: Record<string, number>;
-  onSave: (b: Budgets) => Promise<void>;
+  /** Saves edited budgets; none for a partner's read-only view. */
+  onSave?: (b: Budgets) => Promise<void>;
 }) {
   const [editing, setEditing] = useState<Record<string, string> | null>(null);
   const [error, setError] = useState('');
@@ -50,7 +51,7 @@ export default function SpendingCard({
     for (const [c, v] of Object.entries(budgets)) if (!(c in editing)) next[c] = v;
     setSaving(true);
     try {
-      await onSave(next);
+      await onSave?.(next);
       setEditing(null);
     } catch (err) {
       console.error(err);
@@ -142,8 +143,12 @@ export default function SpendingCard({
           )}
           <p className="small">
             <a className="code-link" href={href({ view: 'transactions' })}>View transactions</a>
-            <span className="muted"> · </span>
-            <button type="button" className="code-link" onClick={startEdit}>{budgeted ? 'Edit budgets' : 'Set budgets'}</button>
+            {onSave && (
+              <>
+                <span className="muted"> · </span>
+                <button type="button" className="code-link" onClick={startEdit}>{budgeted ? 'Edit budgets' : 'Set budgets'}</button>
+              </>
+            )}
           </p>
         </>
       )}

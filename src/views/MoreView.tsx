@@ -1,4 +1,5 @@
 import { useAuth } from '../auth/useAuth';
+import { useUserData } from '../data/userData';
 import { href, type Route } from '../ui/route';
 
 const LINKS: { to: Route; label: string; sub: string }[] = [
@@ -11,10 +12,11 @@ const LINKS: { to: Route; label: string; sub: string }[] = [
 /** Everything that isn't a tab. */
 export default function MoreView() {
   const { user, signOut } = useAuth();
+  const { readOnly } = useUserData();
   return (
     <>
       <ul className="nav-list card">
-        {LINKS.map((l) => (
+        {LINKS.map((l) => (readOnly && l.to.view === 'settings' ? { ...l, sub: 'Shared with you, read-only' } : l)).map((l) => (
           <li key={l.label}>
             <a href={href(l.to)}>
               <span>

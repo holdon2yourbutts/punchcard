@@ -8,9 +8,17 @@ import type { Budget } from '../engine/budget';
 import type { Payslip, Payslips } from '../engine/payslips';
 import type { BankPrefs, BankSnapshot } from '../engine/bank';
 import type { LooseReceipt, Split, Splits } from '../engine/splits';
+import type { SharingSettings } from './sharing';
 
 export interface UserData {
+  /** Whose finances these are (the owner's, for a partner). */
   uid: string;
+  /** The signed-in account: Ask Claude chats and suggestions are kept under it. */
+  selfUid: string;
+  /** A partner's read-only view: every save is refused, and the app hides editing. */
+  readOnly: boolean;
+  /** The owner's sharing settings (null for a partner, who can't read them). */
+  sharing: SharingSettings | null;
   rates: RateChange[];
   scheduleSet: ScheduleSet;
   /** Schedules with their start dates worked out. */

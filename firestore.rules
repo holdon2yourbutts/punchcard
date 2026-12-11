@@ -1,11 +1,50 @@
 rules_version = '2';
 
 // Each user can read and write only their own data under users/{uid} (their profile doc and every subcollection).
-// Everything else is denied, including bankSecrets/{uid} (SimpleFIN access links) and aiUsage/{uid} (daily Claude request counts), which only Cloud Functions use.
+// Everything else is denied, including bankSecrets/{uid} (SimpleFIN access links) and aiUsage/{uid} (daily Claude
+// request counts), which only Cloud Functions use.
+//
+// Sharing (functions/sharing.js): shares/{email} names the owner an email may view. That account gets read-only
+// access to part of the owner's data: never their full bank snapshot (only users/{owner}/shared/bank, which holds the
+// accounts and transactions they chose to share), their splits, chats, suggestions or notification settings. Only
+// Cloud Functions write shares/ and the shared copy.
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedInEmail() {
+      return request.auth != null && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+    function shareFor() {
+      return /databases/$(database)/documents/shares/$(request.auth.token.email.lower());
+    }
+    function isPartnerOf(owner) {
+      return signedInEmail() && exists(shareFor()) && get(shareFor()).data.owner == owner;
+    }
+
     match /users/{userId}/{document=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // What a partner can read: the profile (pay rates, tax settings, payslips), schedules, bills and income, bank
+    // settings (categories, budgets), saved days, cash receipts, and the shared bank copy.
+    match /users/{userId} {
+      allow read: if isPartnerOf(userId);
+    }
+    match /users/{userId}/config/{name} {
+      allow read: if name in ['schedules', 'budget', 'bank'] && isPartnerOf(userId);
+    }
+    match /users/{userId}/days/{date} {
+      allow read: if isPartnerOf(userId);
+    }
+    match /users/{userId}/receipts/{id} {
+      allow read: if isPartnerOf(userId);
+    }
+    match /users/{userId}/shared/{name} {
+      allow read: if isPartnerOf(userId);
+    }
+
+    // Who shares with you: readable by that email's own account only.
+    match /shares/{email} {
+      allow read: if signedInEmail() && request.auth.token.email.lower() == email;
     }
   }
 }

@@ -39,6 +39,13 @@ npm run deploy:functions
 ```
 Anyone can sign in with Google, so the functions only serve the accounts in **`ALLOWED_EMAILS`** (comma-separated Google emails; `functions/access.js`). The first deploy asks for it and saves it in `functions/.env.<project-id>`, which is gitignored. To change the list, edit that file and deploy again. Everyone else gets "This account isn't allowed…", and the morning bank refresh skips them. An empty list lets nobody in.
 
+## Sharing with a partner (`functions/sharing.js`, `src/data/sharing.ts`)
+**Settings → Sharing**: enter your partner's Google account. When she signs in with it, her app shows your finances read-only (a "Viewing … · read-only" banner; edit controls hidden or greyed out). `firestore.rules` enforces it: she can read your profile, schedules, bills and income, bank settings, days and cash receipts, and nothing else of yours; she can't write any of it.
+- **Bank accounts** start hidden; switch each on under Accounts she sees. **Single transactions** are hidden from Transactions (select, then Hide from partner); a hidden pending charge stays hidden once it posts.
+- She never reads your bank snapshot: a Cloud Function keeps `users/{uid}/shared/bank` with only the shared accounts and none of the hidden transactions (and their receipt splits), rebuilt on every bank refresh and every sharing change.
+- **Ask Claude** is her own: her chats live under her account (neither of you can read the other's), she has her own daily limit, and Claude sees only what's shared with her. She doesn't need to be in `ALLOWED_EMAILS`; the bank and the other Claude features stay yours alone.
+- Stop sharing removes her access at once.
+
 ## Notifications (`src/engine/alerts.ts`, `functions/notify.js`)
 Turn them on in **Settings → Notifications** (on iPhone, from the Home Screen app). Every hour `notifyHourly` loads each signed-up user's data, works out alerts with the app's own code (bundled into `functions/lib/shared.js`), and pushes each one once, at most four a run, outside quiet hours. The service worker shows them (`public/push-handler.js`) and a tap opens the screen they're about.
 

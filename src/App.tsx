@@ -22,6 +22,7 @@ import TabIcon from './ui/TabIcon';
 import QuoteSplash from './ui/QuoteSplash';
 import './App.css';
 import { listenForPushTaps, refreshPush } from './data/push';
+import { watchShareFor, type Share } from './data/sharing';
 
 export default function App() {
   if (!firebaseConfigured) {
@@ -185,10 +186,43 @@ function TabBar({ route }: { route: Route }) {
   );
 }
 
+/**
+ * Whether someone shares their finances with this account (functions/sharing.js): undefined while checking. A "no"
+ * read from the device copy waits briefly for the server, so a partner's first launch doesn't open an empty app.
+ */
+function useShare(email: string | null | undefined): Share | null | undefined {
+  // The answer, with the email it's for: a different email (or none yet) reads as still checking.
+  const [found, setFound] = useState<{ email: string; share: Share | null } | null>(null);
+  useEffect(() => {
+    if (!email) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = watchShareFor(
+      email,
+      (share, fromCache) => {
+        clearTimeout(timer);
+        if (share || !fromCache) setFound({ email, share });
+        else timer = setTimeout(() => setFound({ email, share: null }), 3000);
+      },
+      (e) => {
+        console.error('checking for a share failed', e);
+        setFound({ email, share: null });
+      },
+    );
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
+  }, [email]);
+  if (email === undefined) return undefined;
+  if (email === null) return null;
+  return found?.email === email ? found.share : undefined;
+}
+
 function Shell() {
   const { user } = useAuth();
   const route = useRoute();
   const uid = user?.uid;
+  const share = useShare(user === undefined ? undefined : user?.emailVerified ? user.email : null);
   // Tapping a notification while the app is open goes to its screen; each launch keeps this phone's push token fresh.
   useEffect(() => listenForPushTaps(), []);
   useEffect(() => {
@@ -197,6 +231,7 @@ function Shell() {
 
   if (user === undefined) return <main className="center"><p className="muted">Loading…</p></main>;
   if (!user) return <SignIn />;
+  if (share === undefined) return <main className="center"><p className="muted">Loading…</p></main>;
 
   const parent = parentOf(route);
   return (
@@ -207,7 +242,8 @@ function Shell() {
       </header>
       {isWork(route.view) && <WorkSwitcher route={route} />}
       {/* key: a different user gets fresh state with none of the previous user's data */}
-      <UserDataProvider key={user.uid} uid={user.uid}>
+      {share && <p className="shared-banner">Viewing {share.ownerEmail || 'shared'} finances · read-only</p>}
+      <UserDataProvider key={`${user.uid}:${share?.owner ?? ''}`} uid={share?.owner ?? user.uid} selfUid={user.uid} readOnly={!!share}>
         <Pages route={route} />
         <ClaudeSheet />
       </UserDataProvider>

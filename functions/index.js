@@ -14,6 +14,7 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { accountsUrl, claimUrlFromToken, normalize, parseAccessUrl, SimplefinError } from './simplefin.js';
 import { anthropicKey, autoSort } from './ai.js';
 import { allowedEmails, isAllowed, parseAllowed, requireUser } from './access.js';
+import { refreshShared } from './sharing.js';
 
 initializeApp();
 const db = getFirestore();
@@ -51,6 +52,8 @@ async function fetchAndStore(uid, accessUrl) {
   const data = normalize(await res.json());
   await snapshotRef(uid).set({ syncedAt: now, revoked: false, ...data });
   await secretRef(uid).set({ lastFetch: now, revoked: false }, { merge: true });
+  // The partner's copy (shared accounts only) follows every refresh.
+  await refreshShared(db, uid).catch((e) => logger.warn(`shared copy not rebuilt: ${e?.message ?? e}`));
   return { syncedAt: now, accounts: data.accounts.length, transactions: data.transactions.length };
 }
 
@@ -104,6 +107,7 @@ export const bankSync = onCall(async (req) => {
 export const bankDisconnect = onCall(async (req) => {
   const uid = requireUser(req);
   await Promise.all([secretRef(uid).delete(), snapshotRef(uid).delete()]);
+  await refreshShared(db, uid);
   return { ok: true };
 });
 
@@ -139,3 +143,5 @@ export const bankDailySync = onSchedule(
 export { aiAdvisor, aiBill, aiCategorize, aiReceipt, aiSuggest } from './ai.js';
 // Push notifications: the hourly alerts and the test button.
 export { notifyHourly, notifyTest } from './notify.js';
+// Sharing with a partner (read-only).
+export { shareSet, shareUpdate } from './sharing.js';

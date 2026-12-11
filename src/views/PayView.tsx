@@ -21,7 +21,7 @@ import { TREND_CHECKS } from '../data/useMoney';
 import { DepositCheck, WithholdingDragNote } from '../ui/PayExtras';
 
 export default function PayView({ period: periodParam }: { period?: string }) {
-  const { env, schedules, tax, budget, bank, bankPrefs } = useUserData();
+  const { env, schedules, tax, budget, bank, bankPrefs, readOnly } = useUserData();
   const current = getPayPeriod(env.today);
   const period = getPayPeriod(periodParam ?? env.today);
   const { paychecks, error } = usePaychecks(period.start, 1);
@@ -98,12 +98,12 @@ export default function PayView({ period: periodParam }: { period?: string }) {
               />
             )}
 
-            <PayslipCheck
+            {!readOnly && <PayslipCheck
               key={period.start}
               periodStart={period.start}
               appGross={check.summary.gross}
               appNet={tax?.showTakeHome !== false && taxes ? taxes.net : null}
-            />
+            />}
 
             {!schedules.length && <p className="warn"><a href={href({ view: 'schedules' })}>Add a schedule</a> to see day types, scheduled pay and projections.</p>}
             {check.summary.unloggedDates.length > 0 && (

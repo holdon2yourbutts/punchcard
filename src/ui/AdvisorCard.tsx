@@ -112,7 +112,8 @@ const drafts = new Map<string, string>();
  * budgets, savings goals and which paycheck pays which bills. Shown in the Ask Claude panel (ClaudeSheet).
  */
 export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof useMoney>; onClose: () => void }) {
-  const { uid, env, budget, saveBudget, bank, bankPrefs, saveBankPrefs } = useUserData();
+  // Chats and suggestions belong to whoever is signed in (a partner has her own, private ones).
+  const { selfUid: uid, readOnly, env, budget, saveBudget, bank, bankPrefs, saveBankPrefs } = useUserData();
   // This pay period and the next, with what's logged, for the shifts coming up.
   const { paychecks: upcoming } = usePaychecks(mp.today, 2);
   const [start] = useState(() => openChat(uid));
@@ -404,6 +405,8 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
                 </table>
                 {t.applied?.includes('budgets') ? (
                   <p className="status saved small">✓ Budgets applied</p>
+                ) : readOnly ? (
+                  <p className="muted small">Shared finances are read-only: the account owner can apply this from their phone.</p>
                 ) : (
                   <button type="button" onClick={() => applyBudgets(i, t.budgets!)}>Apply these budgets</button>
                 )}
@@ -417,6 +420,8 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
                 </p>
                 {t.applied?.includes('goal') ? (
                   <p className="status saved small">✓ Added to set-asides ({money(t.goal.monthly)} a month)</p>
+                ) : readOnly ? (
+                  <p className="muted small">Shared finances are read-only: the account owner can apply this from their phone.</p>
                 ) : (
                   <button type="button" onClick={() => applyGoal(i, t.goal!)}>Add as a set-aside, {money(t.goal.monthly)}/month</button>
                 )}
@@ -438,6 +443,8 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
                 </table>
                 {t.applied?.includes('bills') ? (
                   <p className="status saved small">✓ Applied. See the monthly plan, or change it in Bills &amp; Income.</p>
+                ) : readOnly ? (
+                  <p className="muted small">Shared finances are read-only: the account owner can apply this from their phone.</p>
                 ) : (
                   <button type="button" onClick={() => applyBills(i, t.billPlan!)}>Pay bills from these paychecks</button>
                 )}

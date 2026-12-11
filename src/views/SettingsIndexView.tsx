@@ -10,6 +10,7 @@ import { href, SETTINGS_LABELS as SECTION_LABELS, type SettingsSection } from '.
 import BankSettingsView from './BankSettingsView';
 import ImportantDatesView from './ImportantDatesView';
 import NotificationsView from './NotificationsView';
+import SharingView from './SharingView';
 import PersonalInfoView from './PersonalInfoView';
 import PaycheckSettingsView from './PaycheckSettingsView';
 import SettingsView from './SettingsView';
@@ -23,11 +24,14 @@ const SCREENS: Record<SettingsSection, () => ReactNode> = {
   bank: () => <BankSettingsView />,
   dates: () => <ImportantDatesView />,
   notifications: () => <NotificationsView />,
+  sharing: () => <SharingView />,
 };
 
 /** Settings: a short list; each section opens on its own screen. */
 export default function SettingsIndexView({ section }: { section?: SettingsSection }) {
-  const { rates, tax, bank, budget, env } = useUserData();
+  const { rates, tax, bank, budget, env, readOnly, sharing } = useUserData();
+  // A partner's Settings is just who shares with her.
+  if (readOnly) return <SharingView />;
   if (section) return <FoldSolo.Provider value>{SCREENS[section]()}</FoldSolo.Provider>;
 
   const next = (budget.dates ?? []).map((d) => nextOccurrence(d, env.today)).filter((d): d is string => !!d).sort()[0];
@@ -38,6 +42,7 @@ export default function SettingsIndexView({ section }: { section?: SettingsSecti
     paycheck: budget.paycheckDayEarly ? 'Deposited a day early' : 'Deposited on payday',
     taxes: tax?.showTakeHome !== false && tax ? 'Take-home shown' : 'Not set up: gross pay only',
     bank: !bank ? 'Not connected' : bank.revoked ? 'Needs reconnecting' : 'Connected',
+    sharing: sharing?.partnerEmail ? `With ${sharing.partnerEmail}` : 'Read-only view for your partner',
     notifications: pushEnabledHere() ? 'On for this phone' : 'Bills, paychecks, missed punches',
     dates: budget.dates?.length ? `${budget.dates.length} date${budget.dates.length === 1 ? '' : 's'}${next ? ` · next ${fmtDate(next)}` : ''}` : 'Birthdays, anniversaries, holidays',
   };

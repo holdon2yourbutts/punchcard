@@ -22,7 +22,7 @@ const newId = () => (crypto.randomUUID?.() ?? String(Date.now())).slice(0, 8);
 const workdays = (p: ScheduleDay[]) => p.filter((d) => !d.off).length;
 
 export default function SchedulesView() {
-  const { scheduleSet, schedules, env, saveScheduleSet } = useUserData();
+  const { scheduleSet, schedules, env, saveScheduleSet, readOnly } = useUserData();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [message, setMessage] = useState('');
   // Schedules after one with no end date can never start; leave them out.
@@ -107,13 +107,13 @@ export default function SchedulesView() {
               </div>
             </div>
             <div className="row-buttons">
-              <button className="ghost" onClick={() => startEdit(i)}>Edit</button>
-              {i === schedules.length - 1 && <button className="ghost" onClick={removeLast}>Delete</button>}
+              {!readOnly && <button className="ghost" onClick={() => startEdit(i)}>Edit</button>}
+              {!readOnly && i === schedules.length - 1 && <button className="ghost" onClick={removeLast}>Delete</button>}
             </div>
           </div>
         );
       })}
-      <button onClick={startNew}>+ Add schedule</button>
+      {!readOnly && <button onClick={startNew}>+ Add schedule</button>}
     </section>
   );
 }

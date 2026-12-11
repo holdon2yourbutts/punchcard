@@ -10,6 +10,7 @@ import ReceiptScan from '../ui/ReceiptScan';
 import SplitEditor from '../ui/SplitEditor';
 import { isOffBank, offBankEntries, resolveSplits, type Split } from '../engine/splits';
 import ReceiptsList from '../ui/ReceiptsList';
+import { hiddenFromPartner, updateSharing } from '../data/sharing';
 
 const ALL = '';
 const NEW = '__new__';
@@ -27,7 +28,11 @@ const categoryMode = (pick: string) => pick !== UNLINK && !pick.startsWith(BILL)
  * future) follows, or link them to a bill so the bill shows what was actually paid.
  */
 export default function TransactionsView({ category }: { category?: string }) {
-  const { bank, bankPrefs, saveBankPrefs, budget, splits, receipts } = useUserData();
+  const { bank, bankPrefs, saveBankPrefs, budget, splits, receipts, readOnly, sharing } = useUserData();
+  /** Sharing with a partner: transactions can be hidden from her (only in accounts she can see). */
+  const partner = sharing?.partnerEmail ?? null;
+  const isHiddenTxn = (t: BankTxn) => !!sharing && hiddenFromPartner(t, sharing.hiddenTxns);
+  const [sharingBusy, setSharingBusy] = useState(false);
   /** The charge being split by hand. */
   const [splitting, setSplitting] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -47,9 +52,9 @@ export default function TransactionsView({ category }: { category?: string }) {
       <section className="card">
         <a className="back-link" href={href({ view: 'home' })}>‹ Home</a>
         <h2>Transactions</h2>
-        <p className="muted">
+        {readOnly ? <p className="muted">No bank accounts are shared with you yet.</p> : <p className="muted">
           Connect your bank in <a href={href({ view: 'settings', section: 'bank' })}>Settings → Bank</a> to see transactions here.
-        </p>
+        </p>}
       </section>
     );
   }
@@ -86,6 +91,7 @@ export default function TransactionsView({ category }: { category?: string }) {
   const splitTxn = splitting ? bank.transactions.find((t) => t.id === splitting) : undefined;
 
   const toggle = (id: string) => {
+    if (readOnly) return;
     const next = new Set(selected);
     if (next.has(id)) next.delete(id);
     else next.add(id);
@@ -105,6 +111,24 @@ export default function TransactionsView({ category }: { category?: string }) {
     } catch (e) {
       console.error(e);
       setError("Couldn't save. Check your connection and try again.");
+    }
+  };
+
+  /** Hide the chosen transactions from the partner, or show them again. */
+  const hideFromPartner = async (txns: BankTxn[], hide: boolean) => {
+    setSharingBusy(true);
+    setError('');
+    try {
+      const ids = txns.map((t) => t.id);
+      await updateSharing(hide ? { hide: ids } : { unhide: Object.keys(sharing?.hiddenTxns ?? {}).filter((id) => ids.includes(id) || txns.some((t) => hiddenFromPartner(t, { [id]: sharing!.hiddenTxns[id] }))) });
+      const n = `${txns.length} transaction${txns.length === 1 ? '' : 's'}`;
+      setMessage(hide ? `${n} hidden from ${partner}.` : `${n} visible to ${partner} again.`);
+      setSelected(new Set());
+      setPick('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSharingBusy(false);
     }
   };
 
@@ -177,9 +201,9 @@ export default function TransactionsView({ category }: { category?: string }) {
         </div>
         <p className="muted small">
           {shown.length} transaction{shown.length === 1 ? '' : 's'}
-          {out > 0 && ` · ${money(out)} out`} · last 60 days. Tap transactions to select them, then set a category or the bill they pay.
+          {out > 0 && ` · ${money(out)} out`} · last 60 days.{readOnly ? '' : ` Tap transactions to select them, then set a category or the bill they pay${partner ? ', or hide them from your partner' : ''}.`}
         </p>
-        {bankPrefs.autoSorted && bankPrefs.autoSorted.items.length > 0 && (
+        {!readOnly && bankPrefs.autoSorted && bankPrefs.autoSorted.items.length > 0 && (
           <AutoSortedNote
             sorted={bankPrefs.autoSorted}
             onUndo={(keyword) => {
@@ -190,10 +214,14 @@ export default function TransactionsView({ category }: { category?: string }) {
             onDismiss={() => saveBankPrefs({ autoSorted: null }).catch(() => setError("Couldn't save. Check your connection and try again."))}
           />
         )}
-        <ClaudeCategorize txns={bank.transactions} onDone={(m) => { setError(''); setMessage(m); }} />
-        <ReceiptScan onDone={(m) => { setError(''); setMessage(m); }} />
-        <ReceiptsList onDone={(m) => { setError(''); setMessage(m); }} />
-        {splitTxn && (
+        {!readOnly && (
+          <>
+            <ClaudeCategorize txns={bank.transactions} onDone={(m) => { setError(''); setMessage(m); }} />
+            <ReceiptScan onDone={(m) => { setError(''); setMessage(m); }} />
+            <ReceiptsList onDone={(m) => { setError(''); setMessage(m); }} />
+          </>
+        )}
+        {!readOnly && splitTxn && (
           <SplitEditor
             key={splitTxn.id}
             txn={splitTxn}
@@ -242,7 +270,7 @@ export default function TransactionsView({ category }: { category?: string }) {
             </summary>
             <ul className="txnlist">
               {d.items.map(({ t, category: c, source, keyword: k, link, split }) => (
-                <TxnRow key={t.id} t={t} split={split} category={c} source={source} keyword={k} bill={link ? `${billName.get(link.bill) ?? 'Removed bill'} · due ${fmtDate(link.due)}` : undefined} account={accountName.get(t.account) ?? ''} checked={selected.has(t.id)} similar={tinted.has(t.id)} onToggle={() => toggle(t.id)} />
+                <TxnRow key={t.id} t={t} split={split} category={c} source={source} keyword={k} bill={link ? `${billName.get(link.bill) ?? 'Removed bill'} · due ${fmtDate(link.due)}` : undefined} account={accountName.get(t.account) ?? ''} checked={selected.has(t.id)} similar={tinted.has(t.id)} onToggle={() => toggle(t.id)} readOnly={readOnly} hidden={partner ? isHiddenTxn(t) : false} />
               ))}
             </ul>
           </details>
@@ -306,6 +334,14 @@ export default function TransactionsView({ category }: { category?: string }) {
             )}
             <div className="row-buttons">
               <button onClick={apply} disabled={!pick}>Apply</button>
+              {partner && (() => {
+                const anyHidden = chosen.some(isHiddenTxn);
+                return (
+                  <button className="ghost" disabled={sharingBusy} onClick={() => hideFromPartner(chosen, !anyHidden)}>
+                    {anyHidden ? 'Show to partner' : 'Hide from partner'}
+                  </button>
+                );
+              })()}
               <button className="ghost" onClick={() => setSelected(new Set())}>Cancel</button>
             </div>
           </div>
@@ -315,7 +351,11 @@ export default function TransactionsView({ category }: { category?: string }) {
   );
 }
 
-function TxnRow({ t, split, category, source, keyword, bill, account, checked, similar, onToggle }: {
+function TxnRow({ t, split, category, source, keyword, bill, account, checked, similar, onToggle, readOnly = false, hidden = false }: {
+  /** A partner's view: nothing to select. */
+  readOnly?: boolean;
+  /** Hidden from the partner (shown only to the owner). */
+  hidden?: boolean;
   keyword?: string;
   split?: Split;
   /** Will change along with the selection. */
@@ -332,7 +372,7 @@ function TxnRow({ t, split, category, source, keyword, bill, account, checked, s
   return (
     <li className={checked ? 'selected' : similar ? 'similar' : ''}>
       <label className="txn">
-        <input type="checkbox" checked={checked} onChange={onToggle} disabled={isOffBank(t)} title={isOffBank(t) ? 'Paid outside your bank accounts: open it under the receipts above' : undefined} />
+        <input type="checkbox" checked={checked} onChange={onToggle} disabled={readOnly || isOffBank(t)} hidden={readOnly} title={isOffBank(t) ? 'Paid outside your bank accounts: open it under the receipts above' : undefined} />
         <span className="flow-main">
           <span className="flow-label">{t.description}</span>
           <span className="muted small">
@@ -340,6 +380,7 @@ function TxnRow({ t, split, category, source, keyword, bill, account, checked, s
             {!bill && !split && (source === 'guess' ? ' (guess)' : source === 'keyword' ? ` ("${keyword}")` : '')}
             {account && ` · ${account}`}
             {t.pending && ' · pending'}
+            {hidden && <span className="badge"> hidden from partner</span>}
           </span>
         </span>
         <span className={`flow-amount${t.amount > 0 ? ' up' : ''}`}>{t.amount > 0 ? '+' : '−'}{money(Math.abs(t.amount))}</span>
