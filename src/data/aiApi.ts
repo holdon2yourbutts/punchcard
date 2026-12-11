@@ -63,7 +63,7 @@ const call = async <T,>(name: string, data: unknown): Promise<T> => {
     if (code === 'resource-exhausted' && (d?.confirm === 'near' || d?.confirm === 'over')) throw new NeedsConfirm(d.confirm, Number(d.count) || 0, Number(d.limit) || 30);
     if (code === 'not-found') throw new Error("Claude isn't set up on the server yet (Cloud Functions not deployed).");
     if (code === 'deadline-exceeded') throw new Error('Claude took too long. Try again, or ask something narrower.');
-    const ours = ['invalid-argument', 'failed-precondition', 'resource-exhausted', 'unavailable', 'unauthenticated', 'internal'].includes(code);
+    const ours = ['invalid-argument', 'failed-precondition', 'permission-denied', 'resource-exhausted', 'unavailable', 'unauthenticated', 'internal'].includes(code);
     throw new Error(ours && err.message && err.message !== 'internal' ? err.message : "Couldn't reach Claude. Check your connection and try again.");
   }
 };

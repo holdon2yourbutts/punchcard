@@ -25,7 +25,7 @@ export default function ImportantDatesView() {
   const save = async () => {
     const dates = draft.map((d) => ({ ...d, name: d.name.trim() }));
     try {
-      const outcome = await trackWrite(saveBudget({ ...budget, dates }), (ok) => setMessage(ok ? 'Saved.' : "Couldn't save. Check your connection and try again."));
+      const outcome = await trackWrite(saveBudget({ dates }), (ok) => setMessage(ok ? 'Saved.' : "Couldn't save. Check your connection and try again."));
       setMessage(outcome === 'queued' ? 'Saved on this device — will sync when you are back online.' : 'Saved.');
     } catch (e) {
       console.error(e);

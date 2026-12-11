@@ -26,7 +26,7 @@ export default function CashFlowView() {
 
   const togglePaid = (b: BillDue, paid: boolean) => {
     setError('');
-    saveBudget(setPaid(budget, b.bill.id, b.due, paid)).catch((e) => {
+    saveBudget({ bills: setPaid(budget, b.bill.id, b.due, paid).bills }).catch((e) => {
       console.error(e);
       setError("Couldn't save. Check your connection and try again.");
     });

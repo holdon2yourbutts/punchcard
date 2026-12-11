@@ -26,10 +26,10 @@ export default function BudgetView() {
 
   const addBill = (r: Recurring) => {
     setMessage('');
-    saveBudget({ ...budget, bills: [...budget.bills, billFromRecurring(r, newId(), today)] })
+    saveBudget({ bills: [...budget.bills, billFromRecurring(r, newId(), today)] })
       .then(() => setMessage(`Added ${r.name} as a monthly autopay bill. Change it in Bills & Income.`), fail);
   };
-  const setIgnored = (ignoredRecurring: string[]) => saveBankPrefs({ ...bankPrefs, ignoredRecurring }).catch(fail);
+  const setIgnored = (ignoredRecurring: string[]) => saveBankPrefs({ ignoredRecurring }).catch(fail);
 
   const bankOn = !!bank && !bank.revoked;
   return (
@@ -63,7 +63,7 @@ export default function BudgetView() {
           categories={mp.categories.filter((c) => c !== NOT_SPENDING)}
           budgets={bankPrefs.budgets}
           lastMonth={mp.lastMonth}
-          onSave={(budgets) => saveBankPrefs({ ...bankPrefs, budgets })}
+          onSave={(budgets) => saveBankPrefs({ budgets })}
         />
       )}
       {message && <p className={message.startsWith("Couldn't") ? 'warn' : 'muted small'}>{message}</p>}

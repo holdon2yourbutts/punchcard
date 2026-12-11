@@ -48,7 +48,7 @@ export default function BankSettingsView() {
     if (!confirm('Disconnect your bank? Punchcard forgets the access link and the downloaded balances and transactions.')) return;
     run('disconnect', async () => {
       await disconnectBank();
-      await saveBankPrefs({ ...bankPrefs, checkingAccount: null, accountRoles: {} });
+      await saveBankPrefs({ checkingAccount: null, accountRoles: {} });
       return 'Disconnected. Also remove Punchcard from the apps list at bridge.simplefin.org.';
     });
   };
@@ -59,7 +59,7 @@ export default function BankSettingsView() {
     const next: Record<string, AccountRole> = Object.fromEntries([...roles].filter((e): e is [string, AccountRole] => !!e[1]));
     if (role) next[id] = role;
     else delete next[id];
-    saveBankPrefs({ ...bankPrefs, accountRoles: next }).catch(() => setError("Couldn't save. Check your connection and try again."));
+    saveBankPrefs({ accountRoles: next }).catch(() => setError("Couldn't save. Check your connection and try again."));
   };
   const counts = ACCOUNT_ROLES.filter((r) => r.value !== 'ignore')
     .map((r) => [r.value, [...roles.values()].filter((x) => x === r.value).length] as const)
@@ -78,7 +78,7 @@ export default function BankSettingsView() {
     const next = { ...plans[id], ...patch };
     // Firestore rejects undefined: leave unset fields out.
     const clean = Object.fromEntries(Object.entries(next).filter((e) => e[1] !== undefined)) as CardPlan;
-    saveBankPrefs({ ...bankPrefs, cardPlans: { ...plans, [id]: clean } }).catch(() => setError("Couldn't save. Check your connection and try again."));
+    saveBankPrefs({ cardPlans: { ...plans, [id]: clean } }).catch(() => setError("Couldn't save. Check your connection and try again."));
   };
 
   return (
@@ -207,7 +207,7 @@ export default function BankSettingsView() {
             <input
               type="checkbox"
               checked={bankPrefs.autoSort}
-              onChange={(e) => saveBankPrefs({ ...bankPrefs, autoSort: e.target.checked }).catch(() => setError("Couldn't save. Check your connection and try again."))}
+              onChange={(e) => saveBankPrefs({ autoSort: e.target.checked }).catch(() => setError("Couldn't save. Check your connection and try again."))}
             />
             Sort new merchants with Claude each morning
           </label>

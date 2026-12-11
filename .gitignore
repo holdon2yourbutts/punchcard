@@ -26,3 +26,6 @@ dist-ssr
 
 # Bundled from src/engine by npm run build:functions
 functions/lib/
+
+# Cloud Functions settings the Firebase CLI saves on deploy (ALLOWED_EMAILS)
+functions/.env*

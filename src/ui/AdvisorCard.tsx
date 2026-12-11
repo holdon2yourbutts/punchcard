@@ -5,7 +5,7 @@ import { advisorContext, suggestionContext } from '../data/advisorContext';
 import { askAdvisor, NeedsConfirm, suggestQuestions, type AdvisorAnswer, type ChatTurn } from '../data/aiApi';
 import type { useMoney } from '../data/useMoney';
 import { usePaychecks } from '../data/usePaychecks';
-import { deleteChat, markSuggestionUsed, saveChat, saveSuggestions, watchChats, watchSuggestions, type Suggestions } from '../data/store';
+import { deleteChat, markSuggestionUsed, saveChat, settled, saveSuggestions, watchChats, watchSuggestions, type Suggestions } from '../data/store';
 import { useUserData } from '../data/userData';
 import { categoryList } from '../engine/bank';
 import { isDate } from '../engine/dates';
@@ -125,6 +125,8 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
   const [draft, setDraft] = useState(() => drafts.get(uid) ?? '');
   const [busy, setBusy] = useState(() => pending.has(uid));
   const [error, setError] = useState('');
+  /** A save that was queued offline and then turned down once back online. */
+  const failLater = () => setError("That didn’t save once you were back online. Check it and try again.");
   /** A question held back by the cost warning, with the chat it goes after. */
   const [confirm, setConfirm] = useState<{ need: NeedsConfirm; question: string; base: Turn[] } | null>(null);
   /** The day's suggested questions (undefined while loading, null when there are none yet). */
@@ -267,7 +269,7 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
     setError('');
     const to = new Map(billChanges(plan).map((c) => [c.bill.id, c.from]));
     try {
-      await saveBudget({ ...budget, bills: budget.bills.map((b) => (to.has(b.id) ? { ...b, from: to.get(b.id) } : b)) });
+      await settled(saveBudget({ bills: budget.bills.map((b) => (to.has(b.id) ? { ...b, from: to.get(b.id) } : b)) }), failLater);
       markApplied(i, 'bills');
     } catch (e) {
       console.error(e);
@@ -284,7 +286,7 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
     const budgets = Object.fromEntries(proposed.filter((b) => b.amount > 0).map((b) => [b.category, Math.round(b.amount * 100) / 100]));
     const custom = [...bankPrefs.custom, ...proposed.map((b) => b.category).filter((c) => !known.includes(c))];
     try {
-      await saveBankPrefs({ ...bankPrefs, budgets, custom: [...new Set(custom)] });
+      await settled(saveBankPrefs({ budgets, custom: [...new Set(custom)] }), failLater);
       markApplied(i, 'budgets');
     } catch (e) {
       console.error(e);
@@ -299,7 +301,7 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
     const amount = Math.round(goal.monthly * 100) / 100;
     const setAsides = same ? list.map((s) => (s === same ? { ...s, amount } : s)) : [...list, { id: newId(), name: goal.name, amount }];
     try {
-      await saveBudget({ ...budget, setAsides });
+      await settled(saveBudget({ setAsides }), failLater);
       markApplied(i, 'goal');
     } catch (e) {
       console.error(e);

@@ -6,26 +6,25 @@
 // The app calls bankConnect (with a setup token), bankSync (refresh) and bankDisconnect. bankDailySync refreshes
 // everyone once a morning, then has Claude sort any new merchants (ai.js). SimpleFIN expects about 24 requests a day at most, so refreshes are at least an hour apart.
 import { initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { accountsUrl, claimUrlFromToken, normalize, parseAccessUrl, SimplefinError } from './simplefin.js';
 import { anthropicKey, autoSort } from './ai.js';
+import { allowedEmails, isAllowed, parseAllowed, requireUser } from './access.js';
 
 initializeApp();
 const db = getFirestore();
 
 const COOLDOWN_MS = 60 * 60 * 1000;
+/** How long one refresh holds off another, so two quick taps don't both reach SimpleFIN. */
+const LEASE_MS = 60 * 1000;
 const HISTORY_DAYS = 60;
 
 const secretRef = (uid) => db.doc(`bankSecrets/${uid}`);
 const snapshotRef = (uid) => db.doc(`users/${uid}/bank/snapshot`);
-
-const requireUser = (req) => {
-  if (!req.auth?.uid) throw new HttpsError('unauthenticated', 'Sign in first.');
-  return req.auth.uid;
-};
 
 const asHttps = (e) => {
   if (e instanceof HttpsError) return e;
@@ -80,14 +79,24 @@ export const bankConnect = onCall(async (req) => {
 /** Refreshes now, unless the last refresh was under an hour ago. */
 export const bankSync = onCall(async (req) => {
   const uid = requireUser(req);
-  const secret = (await secretRef(uid).get()).data();
-  if (!secret?.accessUrl) throw new HttpsError('failed-precondition', 'No bank is connected.');
-  const wait = (secret.lastFetch ?? 0) + COOLDOWN_MS - Date.now();
-  if (wait > 0) return { skipped: true, nextAt: Date.now() + wait };
+  // Check the cooldown and take a short lease in one transaction, so a second tap while this one runs is skipped.
+  const claim = await db.runTransaction(async (tx) => {
+    const secret = (await tx.get(secretRef(uid))).data();
+    if (!secret?.accessUrl) throw new HttpsError('failed-precondition', 'No bank is connected.');
+    const now = Date.now();
+    const nextAt = Math.max((secret.lastFetch ?? 0) + COOLDOWN_MS, secret.syncingUntil ?? 0);
+    if (nextAt > now) return { skipped: true, nextAt };
+    tx.update(secretRef(uid), { syncingUntil: now + LEASE_MS });
+    return { accessUrl: secret.accessUrl };
+  });
+  if (claim.skipped) return claim;
   try {
-    return await fetchAndStore(uid, secret.accessUrl);
+    return await fetchAndStore(uid, claim.accessUrl);
   } catch (e) {
     throw asHttps(e);
+  } finally {
+    // A failed refresh shouldn't hold off a retry for the rest of the lease.
+    await secretRef(uid).update({ syncingUntil: 0 }).catch(() => {});
   }
 });
 
@@ -103,9 +112,13 @@ export const bankDailySync = onSchedule(
   { schedule: '17 5 * * *', timeZone: 'America/Los_Angeles', secrets: [anthropicKey], timeoutSeconds: 540, memory: '512MiB' },
   async () => {
     const secrets = await db.collection('bankSecrets').get();
+    const allowed = parseAllowed(allowedEmails.value());
     for (const doc of secrets.docs) {
       const s = doc.data();
       if (!s.accessUrl || s.revoked) continue;
+      // Only accounts still on the allowed list (a connection made before the list existed is left alone).
+      const user = await getAuth().getUser(doc.id).catch(() => null);
+      if (!isAllowed(user, allowed)) continue;
       try {
         await fetchAndStore(doc.id, s.accessUrl);
       } catch (e) {

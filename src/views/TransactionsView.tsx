@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { assignCategory, categoryList, categoryOf, keywordChoices, nearestDue, NOT_SPENDING, suggestedWords, withKeyword, type BankTxn, type BillLink, type CategorySource } from '../engine/bank';
 import { useUserData } from '../data/userData';
+import { settled } from '../data/store';
 import { fmtDate, money } from '../ui/format';
 import { href, navigate } from '../ui/route';
 import ClaudeCategorize from '../ui/ClaudeCategorize';
@@ -38,6 +39,8 @@ export default function TransactionsView({ category }: { category?: string }) {
   const [picked, setPicked] = useState<string[] | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  /** A save that was queued offline and then turned down once back online. */
+  const failLater = () => setError("That didn’t save once you were back online. Check it and try again.");
 
   if (!bank) {
     return (
@@ -94,7 +97,7 @@ export default function TransactionsView({ category }: { category?: string }) {
   const saveLinks = async (billLinks: Record<string, BillLink>, done: string) => {
     setError('');
     try {
-      await saveBankPrefs({ ...bankPrefs, billLinks });
+      await settled(saveBankPrefs({ billLinks }), failLater);
       setMessage(done);
       setSelected(new Set());
       setPicked(null);
@@ -133,7 +136,7 @@ export default function TransactionsView({ category }: { category?: string }) {
     if (target === null && !confirm(keyword ? `Go back to automatic categories for these transactions, and remove the "${keyword}" rule?` : 'Go back to automatic categories for these transactions?')) return;
     setError('');
     try {
-      await saveBankPrefs({ ...bankPrefs, ...assignCategory(bankPrefs, chosen, target, keyword || null, bank.transactions) });
+      await settled(saveBankPrefs(assignCategory(bankPrefs, chosen, target, keyword || null, bank.transactions)), failLater);
       const count = chosen.length + matching.length;
       setMessage(`${count} transaction${count === 1 ? '' : 's'} ${target ? `set to ${target}` : 'back to automatic'}${keyword ? (target ? `, and future ones with "${keyword}"` : `; the "${keyword}" rule is removed`) : ''}.`);
       setSelected(new Set());
@@ -181,10 +184,10 @@ export default function TransactionsView({ category }: { category?: string }) {
             sorted={bankPrefs.autoSorted}
             onUndo={(keyword) => {
               const items = bankPrefs.autoSorted!.items.filter((x) => x.keyword !== keyword);
-              saveBankPrefs({ ...bankPrefs, ...assignCategory(bankPrefs, [], null, keyword, bank.transactions), autoSorted: items.length ? { ...bankPrefs.autoSorted!, items } : null })
+              saveBankPrefs({ ...assignCategory(bankPrefs, [], null, keyword, bank.transactions), autoSorted: items.length ? { ...bankPrefs.autoSorted!, items } : null })
                 .then(() => setMessage(`Undid "${keyword}". Those transactions are back on the automatic guess.`), () => setError("Couldn't save. Check your connection and try again."));
             }}
-            onDismiss={() => saveBankPrefs({ ...bankPrefs, autoSorted: null }).catch(() => setError("Couldn't save. Check your connection and try again."))}
+            onDismiss={() => saveBankPrefs({ autoSorted: null }).catch(() => setError("Couldn't save. Check your connection and try again."))}
           />
         )}
         <ClaudeCategorize txns={bank.transactions} onDone={(m) => { setError(''); setMessage(m); }} />

@@ -26,7 +26,8 @@ export interface UserData {
   saveScheduleSet: (set: ScheduleSet) => Promise<void>;
   /** Bills and other income. */
   budget: Budget;
-  saveBudget: (budget: Budget) => Promise<void>;
+  /** Saves only the fields given; pass just what changed (e.g. `{ bills }`) so other devices' edits are kept. */
+  saveBudget: (patch: Partial<Budget>) => Promise<void>;
   /** Actual payslip amounts, by pay period start. */
   payslips: Payslips;
   savePayslip: (periodStart: string, slip: Payslip | null) => Promise<void>;
@@ -35,7 +36,8 @@ export interface UserData {
   /** The same with every account, for Bank connection settings. */
   bankAll: BankSnapshot | null;
   bankPrefs: BankPrefs;
-  saveBankPrefs: (prefs: BankPrefs) => Promise<void>;
+  /** Saves only the fields given; pass just what changed, never `{ ...bankPrefs }` (the server writes here too). */
+  saveBankPrefs: (patch: Partial<BankPrefs>) => Promise<void>;
   /** Charges split across categories, by transaction id. */
   splits: Splits;
   /** Stamps when it was saved. */

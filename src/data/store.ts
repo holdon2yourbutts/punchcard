@@ -14,6 +14,7 @@ import { arrayUnion, collection, deleteDoc, deleteField, doc, documentId, onSnap
 import type { Payslip, Payslips } from '../engine/payslips';
 import { DATE_KINDS, HOLIDAYS, type ImportantDate } from '../engine/importantDates';
 import { db } from '../firebase';
+import { patchData } from './patch';
 import { chatFrom, chatTitle, isExpired, MAX_TURNS, pruneChats, type SavedChat } from './advisorChats';
 import { isDate, localToday } from '../engine/dates';
 import type { BankAccount, BankPrefs, BankSnapshot, BankTxn, BillLink } from '../engine/bank';
@@ -266,9 +267,10 @@ export function watchBudget(uid: string, onData: (b: Budget) => void, onError: (
   return onSnapshot(budgetRef(uid), (snap) => onData(budgetFromDoc(snap.data())), onError);
 }
 
-export function saveBudget(uid: string, budget: Budget): Promise<void> {
-  // JSON round trip drops undefined fields, which Firestore won't store.
-  return setDoc(budgetRef(uid), { ...JSON.parse(JSON.stringify(budget)), updatedAt: serverTimestamp() });
+/** Saves only the fields given (each replaced whole), so another device's edits to the rest aren't overwritten. */
+export function saveBudget(uid: string, patch: Partial<Budget>): Promise<void> {
+  const { data, fields } = patchData(patch);
+  return setDoc(budgetRef(uid), data, { mergeFields: fields });
 }
 
 // ---- Bank (SimpleFIN) ----
@@ -289,8 +291,9 @@ function bankFromDoc(d: DocumentData | undefined): BankSnapshot | null {
   const transactions = arr<DocumentData>(d.transactions).map((t): BankTxn => ({
     id: str(t.id),
     account: str(t.account),
-    // Epoch seconds → the date on this device's calendar.
-    date: localToday(new Date(num(t.posted) * 1000)),
+    // Epoch seconds → the date on this device's calendar. A pending charge the bank sent with no date at all is
+    // shown as today rather than as 1969-12-31.
+    date: num(t.posted) > 0 ? localToday(new Date(num(t.posted) * 1000)) : localToday(),
     amount: num(t.amount),
     description: str(t.description),
     pending: t.pending === true,
@@ -356,8 +359,13 @@ export function watchBankPrefs(uid: string, onData: (p: BankPrefs) => void, onEr
   );
 }
 
-export function saveBankPrefs(uid: string, prefs: BankPrefs): Promise<void> {
-  return setDoc(bankPrefsRef(uid), { ...prefs, updatedAt: serverTimestamp() });
+/**
+ * Saves only the fields given (each replaced whole). The morning auto-sort writes to this document too, so a full
+ * save from a copy loaded before it ran would undo it.
+ */
+export function saveBankPrefs(uid: string, patch: Partial<BankPrefs>): Promise<void> {
+  const { data, fields } = patchData(patch);
+  return setDoc(bankPrefsRef(uid), data, { mergeFields: fields });
 }
 
 // ---- Split charges ----
@@ -509,4 +517,14 @@ export async function trackWrite(write: Promise<void>, onLater: (ok: boolean) =>
   const outcome = await Promise.race([write.then(() => 'saved' as const), new Promise<'queued'>((r) => setTimeout(() => r('queued'), waitMs))]);
   if (outcome === 'queued') write.then(() => onLater(true), (e) => { console.error('write failed', e); onLater(false); });
   return outcome;
+}
+
+/**
+ * Waits for a write until the server confirms it or it's queued on this device, so a Save button doesn't spin
+ * forever offline. A failure later on (once back online) calls `onFail`.
+ */
+export async function settled(write: Promise<void>, onFail: () => void): Promise<void> {
+  await trackWrite(write, (ok) => {
+    if (!ok) onFail();
+  });
 }

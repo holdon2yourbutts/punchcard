@@ -14,7 +14,7 @@ export default function BillMarks({ b, missed = false, assumed = false, overdue 
   const [error, setError] = useState('');
   const save = (next: typeof budget) => {
     setError('');
-    saveBudget(next).catch((e) => {
+    saveBudget({ bills: next.bills }).catch((e) => {
       console.error(e);
       setError("Couldn't save.");
     });

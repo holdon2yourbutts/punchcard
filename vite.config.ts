@@ -1,8 +1,15 @@
+/// <reference types="vitest/config" />
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  test: {
+    // The Cloud Functions import the app's categorizing code from functions/lib/shared.js, which is only built for
+    // deploys (npm run build:functions). Tests use the source instead, so they run on a fresh clone.
+    alias: [{ find: /^\.\/lib\/shared\.js$/, replacement: fileURLToPath(new URL('./src/engine/serverShared.ts', import.meta.url)) }],
+  },
   plugins: [
     react(),
     VitePWA({

@@ -29,7 +29,7 @@ export default function PersonalInfoView() {
 
   const save = async () => {
     try {
-      const outcome = await trackWrite(saveBudget({ ...budget, household: clean(draft) }), (ok) => setMessage(ok ? 'Saved.' : "Couldn't save. Check your connection and try again."));
+      const outcome = await trackWrite(saveBudget({ household: clean(draft) }), (ok) => setMessage(ok ? 'Saved.' : "Couldn't save. Check your connection and try again."));
       setMessage(outcome === 'queued' ? 'Saved on this device — will sync when you are back online.' : 'Saved.');
     } catch (e) {
       console.error(e);

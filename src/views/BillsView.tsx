@@ -118,7 +118,7 @@ export default function BillsView() {
     setSaving(true);
     setMessage('');
     try {
-      const outcome = await trackWrite(saveBudget(next), (ok) => setMessage(ok ? 'Saved.' : "Couldn't save. Check your connection and try again."));
+      const outcome = await trackWrite(saveBudget({ bills: next.bills, incomes: next.incomes, setAsides: next.setAsides }),(ok) => setMessage(ok ? 'Saved.' : "Couldn't save. Check your connection and try again."));
       setDraft(next);
       setMessage(outcome === 'queued' ? 'Saved on this device — will sync when you are back online.' : 'Saved.');
     } catch (e) {

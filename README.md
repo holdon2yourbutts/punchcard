@@ -32,6 +32,13 @@ npm run deploy                    # tests, builds with .env.local, deploys the s
 ```
 The app is served at `https://<project-id>.web.app`. `firebase.json` stops browsers caching `index.html` and the service worker, so installed copies pick up new releases (on the next launch after an update downloads).
 
+### Cloud Functions (Claude and the bank connection)
+```bash
+npx firebase-tools functions:secrets:set ANTHROPIC_API_KEY   # once
+npm run deploy:functions
+```
+Anyone can sign in with Google, so the functions only serve the accounts in **`ALLOWED_EMAILS`** (comma-separated Google emails; `functions/access.js`). The first deploy asks for it and saves it in `functions/.env.<project-id>`, which is gitignored. To change the list, edit that file and deploy again. Everyone else gets "This account isn't allowed…", and the morning bank refresh skips them. An empty list lets nobody in.
+
 ## Data
 Everything a user owns lives under `users/{uid}`, and the rules allow only that user to read or write it.
 

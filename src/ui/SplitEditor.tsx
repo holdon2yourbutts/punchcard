@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useUserData } from '../data/userData';
+import { settled } from '../data/store';
 import { categoryList, NOT_SPENDING, type BankTxn } from '../engine/bank';
 import { partsValid, RECEIPT_EXTRA_CATEGORIES, type Split } from '../engine/splits';
 import { fmtDate, money } from './format';
@@ -25,6 +26,8 @@ export default function SplitEditor({ txn, split, category, onDone, onCancel }: 
   const [extra, setExtra] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  /** A save that was queued offline and then turned down once back online. */
+  const failLater = () => setError("That didn’t save once you were back online. Check it and try again.");
 
   const categories = [...new Set([...categoryList(bankPrefs).filter((c) => c !== NOT_SPENDING), ...RECEIPT_EXTRA_CATEGORIES, ...extra, ...rows.map((r) => r.category).filter(Boolean)])];
   const parts = rows.filter((r) => r.category || Number(r.amount)).map((r) => ({ category: r.category, amount: Math.round(Number(r.amount) * 100) / 100 }));
@@ -56,10 +59,10 @@ export default function SplitEditor({ txn, split, category, onDone, onCancel }: 
     setBusy(true);
     setError('');
     try {
-      await saveSplit({ ...(split ?? {}), txnId: txn.id, date: txn.date, total, description: txn.description, parts, source: split?.source ?? 'manual' });
+      await settled(saveSplit({ ...(split ?? {}), txnId: txn.id, date: txn.date, total, description: txn.description, parts, source: split?.source ?? 'manual' }), failLater);
       const known = categoryList(bankPrefs);
       const added = [...new Set(parts.map((p) => p.category))].filter((c) => !known.includes(c));
-      if (added.length) await saveBankPrefs({ ...bankPrefs, custom: [...bankPrefs.custom, ...added] });
+      if (added.length) await settled(saveBankPrefs({ custom: [...bankPrefs.custom, ...added] }), failLater);
       onDone(`Split ${money(total)}: ${parts.map((p) => `${p.category} ${money(p.amount)}`).join(', ')}.`);
     } catch (e) {
       console.error(e);

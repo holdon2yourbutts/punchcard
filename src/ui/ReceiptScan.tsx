@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { NeedsConfirm, readReceipt, shrinkPhoto, type ReceiptRead } from '../data/aiApi';
 import { useUserData } from '../data/userData';
+import { settled } from '../data/store';
 import { categoryList, NOT_SPENDING, type BankTxn } from '../engine/bank';
 import { dayDiff } from '../engine/dates';
 import { monthsOld } from '../engine/household';
@@ -143,6 +144,9 @@ export default function ReceiptScan({ onDone, existing, onClose }: { onDone: (me
   const label = (t: BankTxn) => `${fmtDate(t.date)} · ${t.description.slice(0, 32)} · ${money(-t.amount)}${resolved.has(t.id) ? ' (split)' : ''}`;
   const canSave = parts.length > 0 && (how !== 'charge' || !!txn) && (how === 'charge' || read.total > 0);
 
+  /** A save that was queued offline and then turned down once back online. */
+  const failLater = () => setError("A save from this receipt didn't go through. Check it and save again.");
+
   const save = async () => {
     if (!canSave) return;
     setBusy(true);
@@ -150,12 +154,12 @@ export default function ReceiptScan({ onDone, existing, onClose }: { onDone: (me
     try {
       let message: string;
       if (how === 'charge' && txn) {
-        await saveSplit({ txnId: txn.id, date: txn.date, total, description: txn.description, parts, source: 'receipt', store: read.store || undefined, items });
-        if (existing) await deleteReceipt(existing.id);
+        await settled(saveSplit({ txnId: txn.id, date: txn.date, total, description: txn.description, parts, source: 'receipt', store: read.store || undefined, items }), failLater);
+        if (existing) await settled(deleteReceipt(existing.id), failLater);
         message = `${read.store || 'Receipt'} ${money(total)} split: ${parts.map((p) => `${p.category} ${money(p.amount)}`).join(', ')}.`;
       } else {
         const status: LooseReceipt['status'] = how === 'wait' ? 'waiting' : how === 'cash' ? 'cash' : 'other';
-        await saveReceipt({ id: existing?.id ?? newId(), status, store: read.store, date: read.date || env.today, total: read.total, items, paidWith: how === 'other' ? paidWith.trim() || undefined : undefined });
+        await settled(saveReceipt({ id: existing?.id ?? newId(), status, store: read.store, date: read.date || env.today, total: read.total, items, paidWith: how === 'other' ? paidWith.trim() || undefined : undefined }), failLater);
         message =
           how === 'wait'
             ? `${read.store || 'Receipt'} ${money(read.total)} is waiting for its charge. It's attached and split as soon as a ${money(read.total)} charge posts.`
@@ -166,11 +170,13 @@ export default function ReceiptScan({ onDone, existing, onClose }: { onDone: (me
       const known = categoryList(bankPrefs);
       const added = [...new Set(parts.map((p) => p.category))].filter((c) => !known.includes(c));
       if (changed.length || added.length) {
-        await saveBankPrefs({
-          ...bankPrefs,
-          itemRules: { ...bankPrefs.itemRules, ...Object.fromEntries(changed.map((it) => [itemKey(it.name), it.category])) },
-          custom: [...bankPrefs.custom, ...added],
-        });
+        await settled(
+          saveBankPrefs({
+            itemRules: { ...bankPrefs.itemRules, ...Object.fromEntries(changed.map((it) => [itemKey(it.name), it.category])) },
+            custom: [...bankPrefs.custom, ...added],
+          }),
+          failLater,
+        );
       }
       onDone(message);
       reset();

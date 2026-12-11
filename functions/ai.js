@@ -19,6 +19,7 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { defineSecret } from 'firebase-functions/params';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
+import { requireUser } from './access.js';
 import { assignCategory, categoryList, categoryOf, hasKeyword, merchantGroups, usableKeyword } from './lib/shared.js';
 
 export const anthropicKey = defineSecret('ANTHROPIC_API_KEY');
@@ -30,11 +31,6 @@ export const DAILY_LIMIT = 30;
 export const WARN_AT = 25;
 /** The real cap, so a stuck button or a bug can't run up the bill. */
 export const HARD_STOP = 100;
-
-const requireUser = (req) => {
-  if (!req.auth?.uid) throw new HttpsError('unauthenticated', 'Sign in first.');
-  return req.auth.uid;
-};
 
 const pacificDay = (now = new Date()) => now.toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
 
@@ -109,6 +105,9 @@ const str = (v, max) => String(v ?? '').slice(0, max);
 
 // ---- Categorize ----
 
+/** Most merchant groups sent to Claude in one request, by the Sort with Claude button or the morning auto-sort. */
+const MAX_GROUPS = 200;
+
 const CATEGORIZE_SCHEMA = {
   type: 'object',
   properties: {
@@ -145,7 +144,7 @@ export const aiCategorize = onCall({ secrets: [anthropicKey], timeoutSeconds: 18
   const uid = requireUser(req);
   const d = req.data ?? {};
   const categories = (Array.isArray(d.categories) ? d.categories : []).map((c) => str(c, 40)).filter(Boolean).slice(0, 40);
-  const groups = (Array.isArray(d.groups) ? d.groups : []).slice(0, 200).map((g) => ({
+  const groups = (Array.isArray(d.groups) ? d.groups : []).slice(0, MAX_GROUPS).map((g) => ({
     keyword: str(g.keyword, 60),
     samples: (Array.isArray(g.samples) ? g.samples : []).map((s) => str(s, 120)).slice(0, 3),
     count: Number(g.count) || 0,
@@ -189,7 +188,10 @@ export async function autoSort(uid) {
   }));
   const choices = { byTxn: prefs.byTxn ?? {}, rules: prefs.rules ?? {}, custom: Array.isArray(prefs.custom) ? prefs.custom : [] };
   const checked = new Set(Array.isArray(prefs.claudeChecked) ? prefs.claudeChecked : []);
-  const groups = merchantGroups(txns, choices).filter((g) => g.source === 'guess' && !checked.has(g.keyword));
+  // No more than the button sends; the rest wait for the next morning (only the ones sent are marked checked).
+  const groups = merchantGroups(txns, choices)
+    .filter((g) => g.source === 'guess' && !checked.has(g.keyword))
+    .slice(0, MAX_GROUPS);
   if (!groups.length) return 0;
 
   const answer = await categorize(categoryList(choices), groups);

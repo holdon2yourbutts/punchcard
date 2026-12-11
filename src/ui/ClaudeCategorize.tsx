@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { categorizeWithClaude, NeedsConfirm, type CategorySuggestion } from '../data/aiApi';
 import CostConfirm from './CostConfirm';
 import { useUserData } from '../data/userData';
+import { settled } from '../data/store';
 import { assignCategory, categoryList, categoryOf, hasKeyword, type BankTxn } from '../engine/bank';
 import { merchantGroups, usableKeyword } from '../engine/claudeData';
 
@@ -56,7 +57,7 @@ export default function ClaudeCategorize({ txns, onDone }: { txns: BankTxn[]; on
     for (const r of picked) choices = assignCategory(choices, [], r.category, r.keyword, txns);
     setBusy(true);
     try {
-      await saveBankPrefs({ ...bankPrefs, ...choices });
+      await settled(saveBankPrefs(choices), () => setError("Those rules didn't save. Check your connection and try again."));
       const n = picked.reduce((s, r) => s + r.changes, 0);
       onDone(`Saved ${picked.length} rule${picked.length === 1 ? '' : 's'} from Claude · ${n} transaction${n === 1 ? '' : 's'} recategorized.`);
       setRows(null);
