@@ -28,7 +28,7 @@ const SCREENS: Record<SettingsSection, () => ReactNode> = {
 };
 
 /** What a partner's Settings lists. */
-const PARTNER_SECTIONS: SettingsSection[] = ['personal', 'bank', 'dates', 'sharing'];
+const PARTNER_SECTIONS: SettingsSection[] = ['personal', 'bank', 'dates', 'notifications', 'sharing'];
 
 /** Settings: a short list; each section opens on its own screen. */
 export default function SettingsIndexView({ section }: { section?: SettingsSection }) {

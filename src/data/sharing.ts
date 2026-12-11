@@ -121,23 +121,7 @@ export function hiddenFromPartner(t: { id: string; account: string; amount: numb
   });
 }
 
-/**
- * The two people's banks as one: this person's own snapshot (all of it) and the other's shared copy (only what they
- * chose to share), marked `partner`. Null when neither has a bank.
- */
-export function mergeBanks(own: BankSnapshot | null, peer: BankSnapshot | null): BankSnapshot | null {
-  const mine = own && !own.revoked ? own : null;
-  const theirs = peer && !peer.revoked && peer.accounts.length ? peer : null;
-  if (!mine && !theirs) return own ?? null;
-  return {
-    syncedAt: Math.max(mine?.syncedAt ?? 0, theirs?.syncedAt ?? 0),
-    accounts: [...(mine?.accounts ?? []), ...(theirs?.accounts ?? []).map((a) => ({ ...a, partner: true }))],
-    transactions: [...(mine?.transactions ?? []), ...(theirs?.transactions ?? [])],
-    // Their connection's problems are theirs to fix: only this person's own show.
-    errors: own?.errors ?? [],
-    revoked: false,
-  };
-}
+export { mergeBanks } from '../engine/bank';
 
 /** This person's own transactions (not the other's shared ones): what they can split, scan receipts for, or hide. */
 export function ownTransactions(bank: BankSnapshot | null) {

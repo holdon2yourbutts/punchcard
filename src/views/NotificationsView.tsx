@@ -10,7 +10,9 @@ const FAIL = "Couldn't save. Check your connection and try again.";
 
 /** Push notifications: turn them on for this phone, pick which alerts, and quiet hours. Changes save right away. */
 export default function NotificationsView() {
-  const { uid } = useUserData();
+  // Her own phones and settings (selfUid); a partner doesn't get the owner's work or inbox alerts.
+  const { selfUid: uid, partner } = useUserData();
+  const kinds = ALERT_TYPES.filter((a) => !partner || !a.ownerOnly);
   const [prefs, setPrefs] = useState<NotifyPrefs>(DEFAULT_NOTIFY_PREFS);
   const [support, setSupport] = useState<PushSupport | null>(null);
   const [here, setHere] = useState(pushEnabledHere);
@@ -59,7 +61,7 @@ export default function NotificationsView() {
     });
   const setType = (type: AlertType, on: boolean) => save({ off: on ? prefs.off.filter((t) => t !== type) : [...prefs.off, type] });
   const quiet = prefs.quietStart !== prefs.quietEnd;
-  const onCount = ALERT_TYPES.length - prefs.off.length;
+  const onCount = kinds.filter((a) => !prefs.off.includes(a.type)).length;
 
   return (
     <>
@@ -89,9 +91,9 @@ export default function NotificationsView() {
         {message && <p className="status saved">{message}</p>}
       </Fold>
 
-      <Fold card title="Alerts" summary={`${onCount} of ${ALERT_TYPES.length} on`}>
+      <Fold card title="Alerts" summary={`${onCount} of ${kinds.length} on`}>
         <p className="muted small">Each alert is sent once. They're checked every hour, and right after the morning bank refresh.</p>
-        {ALERT_TYPES.map((a) => (
+        {kinds.map((a) => (
           <label className="check alert-type" key={a.type}>
             <input type="checkbox" checked={!prefs.off.includes(a.type)} onChange={(e) => setType(a.type, e.target.checked)} />
             <span>

@@ -34,8 +34,8 @@ export type AlertType =
   | 'doubleCharge'
   | 'partnerMessage';
 
-/** Every kind, in the order Settings lists them. */
-export const ALERT_TYPES: { type: AlertType; label: string; hint: string }[] = [
+/** Every kind, in the order Settings lists them. `ownerOnly`: about the owner's work or inbox, so not for a partner. */
+export const ALERT_TYPES: { type: AlertType; label: string; hint: string; ownerOnly?: true }[] = [
   { type: 'autopayMissed', label: "Autopay didn't go through", hint: 'A few days after the due date, when no charge has shown up at the bank' },
   { type: 'billDue', label: 'Bills due', hint: "Two days before a bill that isn't on autopay, and if it's overdue" },
   { type: 'cardDue', label: 'Credit card payments', hint: 'Three days before a card payment is due' },
@@ -43,12 +43,12 @@ export const ALERT_TYPES: { type: AlertType; label: string; hint: string }[] = [
   { type: 'freeNegative', label: 'Free until payday below $0', hint: 'Once per pay period, when what\'s due is more than you have' },
   { type: 'paycheckLanded', label: 'Paycheck landed', hint: 'With what to move to Bills and Savings' },
   { type: 'paycheckOff', label: "Paycheck doesn't match", hint: "When the deposit is off from what the app expected, or hasn't shown up" },
-  { type: 'missedPunch', label: 'Missed punch', hint: 'An hour after a scheduled shift ends with nothing logged' },
-  { type: 'scheduleEnding', label: 'Schedule running out', hint: 'Two weeks before your last schedule ends, to add the next bid' },
+  { type: 'missedPunch', label: 'Missed punch', hint: 'An hour after a scheduled shift ends with nothing logged', ownerOnly: true },
+  { type: 'scheduleEnding', label: 'Schedule running out', hint: 'Two weeks before your last schedule ends, to add the next bid', ownerOnly: true },
   { type: 'importantDate', label: 'Important dates', hint: 'Three paychecks before a date with an amount, to start setting money aside' },
   { type: 'bankProblem', label: 'Bank connection problems', hint: "When SimpleFIN stops working or hasn't refreshed in two days" },
   { type: 'doubleCharge', label: 'Possible double charges', hint: 'Two identical charges of $20 or more from one place within a day' },
-  { type: 'partnerMessage', label: 'From your partner', hint: 'When she sends you something from Ask Claude, or a budget plan to review' },
+  { type: 'partnerMessage', label: 'From your partner', hint: 'When she sends you something from Ask Claude, or a budget plan to review', ownerOnly: true },
 ];
 
 export interface NotifyPrefs {
@@ -60,6 +60,9 @@ export interface NotifyPrefs {
   /** Their time zone (IANA), from the phone. */
   timeZone: string;
 }
+
+/** Kinds a partner never gets. */
+export const OWNER_ONLY = new Set(ALERT_TYPES.filter((a) => a.ownerOnly).map((a) => a.type));
 
 export const DEFAULT_NOTIFY_PREFS: NotifyPrefs = { off: [], quietStart: 22, quietEnd: 7, timeZone: 'America/Los_Angeles' };
 
@@ -97,7 +100,10 @@ export interface UserSnapshot {
   tax: TaxSettings | null;
   scheduleSet: ScheduleSet;
   budget: Budget;
+  /** The household's bank: this person's own and the other's shared copy, merged (see mergeBanks). */
   bank: BankSnapshot | null;
+  /** This person's own connection, for bank-problem alerts (defaults to `bank`). */
+  ownBank?: BankSnapshot | null;
   bankPrefs: BankPrefs;
   splits: Splits;
   receipts: LooseReceipt[];
@@ -171,7 +177,7 @@ export function alertsFor(data: UserSnapshot, ms: number, timeZone: string): Ale
     ...punchAlerts(data.days, env, now),
     ...scheduleAlerts(schedules, today),
     ...dateAlerts(data.budget, today),
-    ...bankAlerts(data.bank, bank, ms, today),
+    ...bankAlerts(data.ownBank === undefined ? data.bank : data.ownBank, bank, ms, today),
     ...(data.inbox ?? []).map((x): Alert => ({
       type: 'partnerMessage',
       key: `inbox:${x.id}`,

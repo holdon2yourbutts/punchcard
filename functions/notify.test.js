@@ -75,6 +75,19 @@ describe('notifyUser', () => {
     expect(pushes[0].data).toMatchObject({ title: 'Sam sent a budget plan', url: '#/inbox' });
   });
 
+  it("gives a partner the household's alerts, but not the owner's missed punches", async () => {
+    const W = { off: false, start: '07:00', end: '10:00' };
+    docs.set('users/u/config/schedules', { firstStart: '2026-12-07', schedules: [{ id: 'A', name: 'A', endDate: null, cycleLength: 7, pattern: [W, W, W, W, W, W, W] }] });
+    docs.set('members/p', { owner: 'u' });
+    docs.set('users/p/devices/phone', { token: 'hers' });
+    expect(await notifyUser(db, 'p', NOON)).toBe(1);
+    expect(pushes.map((x) => [x.token, x.data.title])).toEqual([['hers', 'Rent is due Sun, Dec 13']]);
+
+    pushes.length = 0;
+    await notifyUser(db, 'u', NOON);
+    expect(pushes.some((x) => x.data.title.startsWith('Nothing logged'))).toBe(true); // the owner still gets it
+  });
+
   it('does nothing without a phone signed up', async () => {
     docs.delete('users/u/devices/phone');
     docs.delete('users/u/devices/old');
