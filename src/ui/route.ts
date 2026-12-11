@@ -17,8 +17,8 @@ export type Route =
   | { view: 'more' }
   | { view: 'settings'; section?: SettingsSection };
 
-export type SettingsSection = 'personal' | 'pay' | 'paycheck' | 'taxes' | 'bank' | 'dates';
-export const SETTINGS_SECTIONS: SettingsSection[] = ['personal', 'pay', 'paycheck', 'taxes', 'bank', 'dates'];
+export type SettingsSection = 'personal' | 'pay' | 'paycheck' | 'taxes' | 'bank' | 'dates' | 'notifications';
+export const SETTINGS_SECTIONS: SettingsSection[] = ['personal', 'pay', 'paycheck', 'taxes', 'bank', 'dates', 'notifications'];
 export const SETTINGS_LABELS: Record<SettingsSection, string> = {
   personal: 'Personal info',
   pay: 'Pay rate',
@@ -26,6 +26,7 @@ export const SETTINGS_LABELS: Record<SettingsSection, string> = {
   taxes: 'Taxes & deductions',
   bank: 'Bank connection',
   dates: 'Important dates',
+  notifications: 'Notifications',
 };
 
 const safeDecode = (s: string) => {

@@ -528,3 +528,26 @@ export function dedupeTxns(txns: BankTxn[], accounts: BankAccount[]): BankTxn[] 
   });
   return drop.size ? out.filter((t) => !drop.has(t)) : out;
 }
+
+/**
+ * Pairs of posted charges that look like one purchase billed twice: the same account, amount and description, no
+ * more than a day apart, at least `min` dollars, posted on or after `since`. (Copies SimpleFIN sends of one charge are
+ * already gone: see dedupeTxns.) Each charge is in at most one pair.
+ */
+export function possibleDoubleCharges(txns: BankTxn[], since: string, min = 20): [BankTxn, BankTxn][] {
+  const posted = txns.filter((t) => !t.pending && t.amount <= -min && t.date >= since);
+  const used = new Set<BankTxn>();
+  const out: [BankTxn, BankTxn][] = [];
+  for (const [i, a] of posted.entries()) {
+    if (used.has(a)) continue;
+    const b = posted.slice(i + 1).find(
+      (t) =>
+        !used.has(t) && t.id !== a.id && t.account === a.account && Math.abs(t.amount - a.amount) < 0.005 &&
+        t.description.trim().toLowerCase() === a.description.trim().toLowerCase() && Math.abs(dayDiff(a.date, t.date)) <= 1,
+    );
+    if (!b) continue;
+    used.add(a).add(b);
+    out.push(a.date <= b.date ? [a, b] : [b, a]);
+  }
+  return out;
+}

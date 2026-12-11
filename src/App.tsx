@@ -21,6 +21,7 @@ import ClaudeSheet from './ui/ClaudeSheet';
 import TabIcon from './ui/TabIcon';
 import QuoteSplash from './ui/QuoteSplash';
 import './App.css';
+import { listenForPushTaps, refreshPush } from './data/push';
 
 export default function App() {
   if (!firebaseConfigured) {
@@ -187,6 +188,12 @@ function TabBar({ route }: { route: Route }) {
 function Shell() {
   const { user } = useAuth();
   const route = useRoute();
+  const uid = user?.uid;
+  // Tapping a notification while the app is open goes to its screen; each launch keeps this phone's push token fresh.
+  useEffect(() => listenForPushTaps(), []);
+  useEffect(() => {
+    if (uid) refreshPush(uid).catch((e) => console.error('refreshing push failed', e));
+  }, [uid]);
 
   if (user === undefined) return <main className="center"><p className="muted">Loading…</p></main>;
   if (!user) return <SignIn />;

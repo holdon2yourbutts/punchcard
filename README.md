@@ -39,6 +39,26 @@ npm run deploy:functions
 ```
 Anyone can sign in with Google, so the functions only serve the accounts in **`ALLOWED_EMAILS`** (comma-separated Google emails; `functions/access.js`). The first deploy asks for it and saves it in `functions/.env.<project-id>`, which is gitignored. To change the list, edit that file and deploy again. Everyone else gets "This account isn't allowed…", and the morning bank refresh skips them. An empty list lets nobody in.
 
+## Notifications (`src/engine/alerts.ts`, `functions/notify.js`)
+Turn them on in **Settings → Notifications** (on iPhone, from the Home Screen app). Every hour `notifyHourly` loads each signed-up user's data, works out alerts with the app's own code (bundled into `functions/lib/shared.js`), and pushes each one once, at most four a run, outside quiet hours. The service worker shows them (`public/push-handler.js`) and a tap opens the screen they're about.
+
+| Alert | When |
+|---|---|
+| Autopay didn't go through | An autopay bill's charge hasn't shown up 3+ days after it was due (last 10 days) |
+| Bills due | Two days before a bill you pay yourself, and once if it's overdue |
+| Credit card payments | Three days before a card's due day |
+| Bills account short | It won't cover the bills before the next paycheck |
+| Free until payday below $0 | Once per pay period |
+| Paycheck landed | The deposit matched, with what to move to Bills and Savings |
+| Paycheck doesn't match | Off by more than $25 or 3% from the projected take-home, or not seen 2 days after payday |
+| Missed punch | An hour after a scheduled shift ends with nothing logged (last 3 days) |
+| Schedule running out | Two weeks before the last schedule ends |
+| Important dates | Three or fewer paychecks before a date with an amount |
+| Bank connection problems | Revoked, not refreshed in 2 days, or the bank reports an error |
+| Possible double charges | Two identical posted charges of $20+ from one place within a day |
+
+Phones are saved at `users/{uid}/devices`, settings at `users/{uid}/config/notifications`, and what was sent at `users/{uid}/notify/state` (kept 60 days).
+
 ## Data
 Everything a user owns lives under `users/{uid}`, and the rules allow only that user to read or write it.
 

@@ -137,3 +137,5 @@ export const bankDailySync = onSchedule(
 
 // Claude: categorizing transactions and the budgeting advisor.
 export { aiAdvisor, aiBill, aiCategorize, aiReceipt, aiSuggest } from './ai.js';
+// Push notifications: the hourly alerts and the test button.
+export { notifyHourly, notifyTest } from './notify.js';

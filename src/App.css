@@ -623,3 +623,7 @@ a.button-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .bill-scan-done { margin: 8px 0 0; }
 .bill-note { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
 .bill-note input { width: 100%; }
+
+/* Settings → Notifications: one switch per kind of alert, label and hint wrapping under each other. */
+label.check.alert-type { align-items: flex-start; }
+label.check.alert-type input { margin-top: 3px; flex: none; }

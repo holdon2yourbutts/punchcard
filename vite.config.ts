@@ -14,6 +14,8 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
+      // Shows push notifications and opens the app when one is tapped (public/push-handler.js).
+      workbox: { importScripts: ['push-handler.js'] },
       manifest: {
         name: 'Punchcard',
         short_name: 'Punchcard',
