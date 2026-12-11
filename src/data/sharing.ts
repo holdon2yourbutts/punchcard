@@ -13,6 +13,8 @@ export interface Share {
   /** The uid whose finances this account may view. */
   owner: string;
   ownerEmail: string;
+  /** Their Google name (empty on shares made before names were kept). */
+  ownerName: string;
 }
 
 /** Who shares with `email` (read-only), or null. `fromCache`: the answer came from the device, not the server yet. */
@@ -22,7 +24,7 @@ export function watchShareFor(email: string, onData: (s: Share | null, fromCache
     { includeMetadataChanges: true },
     (snap) => {
       const d = snap.data();
-      onData(d && typeof d.owner === 'string' ? { owner: d.owner, ownerEmail: str(d.ownerEmail) } : null, snap.metadata.fromCache);
+      onData(d && typeof d.owner === 'string' ? { owner: d.owner, ownerEmail: str(d.ownerEmail), ownerName: str(d.ownerName) } : null, snap.metadata.fromCache);
     },
     onError,
   );

@@ -19,6 +19,9 @@ export interface UserData {
   readOnly: boolean;
   /** The owner's sharing settings (null for a partner, who can't read them). */
   sharing: SharingSettings | null;
+  /** First names for sharing ("Send to Jordan"): the owner's, and the signed-in person's. */
+  ownerName: string;
+  selfName: string;
   rates: RateChange[];
   scheduleSet: ScheduleSet;
   /** Schedules with their start dates worked out. */

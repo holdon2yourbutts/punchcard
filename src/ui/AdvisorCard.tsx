@@ -11,6 +11,7 @@ import { categoryList } from '../engine/bank';
 import { isDate } from '../engine/dates';
 import { fmtDate, money } from './format';
 import CostConfirm from './CostConfirm';
+import { sendToOwner } from '../data/inbox';
 
 interface Turn extends ChatTurn {
   budgets?: AdvisorAnswer['budgets'];
@@ -113,7 +114,7 @@ const drafts = new Map<string, string>();
  */
 export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof useMoney>; onClose: () => void }) {
   // Chats and suggestions belong to whoever is signed in (a partner has her own, private ones).
-  const { selfUid: uid, readOnly, env, budget, saveBudget, bank, bankPrefs, saveBankPrefs } = useUserData();
+  const { selfUid: uid, uid: ownerUid, readOnly, ownerName, selfName, env, budget, saveBudget, bank, bankPrefs, saveBankPrefs } = useUserData();
   // This pay period and the next, with what's logged, for the shifts coming up.
   const { paychecks: upcoming } = usePaychecks(mp.today, 2);
   const [start] = useState(() => openChat(uid));
@@ -126,6 +127,9 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
   const [draft, setDraft] = useState(() => drafts.get(uid) ?? '');
   const [busy, setBusy] = useState(() => pending.has(uid));
   const [error, setError] = useState('');
+  /** Replies and budget plans a partner sent the owner this session (by chat, turn and kind). */
+  const [sent, setSent] = useState<Set<string>>(new Set());
+  const [sending, setSending] = useState(false);
   /** A save that was queued offline and then turned down once back online. */
   const failLater = () => setError("That didn’t save once you were back online. Check it and try again.");
   /** A question held back by the cost warning, with the chat it goes after. */
@@ -278,6 +282,29 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
     }
   };
 
+  /** A partner sends a reply (with the question she asked) or Claude's budget plan to the owner (src/data/inbox.ts). */
+  const sendToThem = async (i: number, kind: 'note' | 'budget') => {
+    const t = turns[i];
+    const question = turns.slice(0, i).reverse().find((x) => x.role === 'user')?.text ?? '';
+    setSending(true);
+    setError('');
+    try {
+      const write = sendToOwner(ownerUid, uid, selfName, {
+        kind,
+        text: t.text,
+        question,
+        ...(kind === 'budget' && t.budgets ? { budgets: Object.fromEntries(t.budgets.map((b) => [b.category, b.amount])) } : {}),
+      }).then(() => undefined);
+      await settled(write, () => setError(`That didn't reach ${ownerName}. Check your connection and send it again.`));
+      setSent((x) => new Set(x).add(`${chatId}:${i}:${kind}`));
+    } catch (e) {
+      console.error(e);
+      setError(`Couldn't send that to ${ownerName}. Check your connection and try again.`);
+    } finally {
+      setSending(false);
+    }
+  };
+
   const markApplied = (i: number, what: Applied) =>
     setTurns((ts) => ts.map((t, j) => (j === i ? { ...t, applied: [...(t.applied ?? []), what] } : t)));
 
@@ -386,6 +413,15 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
         {turns.map((t, i) => (
           <div key={i} ref={i === turns.length - 1 ? lastRef : undefined} className={`bubble ${t.role}`}>
             <div className="bubble-text">{t.text}</div>
+            {readOnly && t.role === 'assistant' && (
+              <p className="small bubble-send">
+                {sent.has(`${chatId}:${i}:note`) ? (
+                  <span className="status saved">✓ Sent to {ownerName}</span>
+                ) : (
+                  <button type="button" className="code-link" disabled={sending} onClick={() => sendToThem(i, 'note')}>Send to {ownerName}</button>
+                )}
+              </p>
+            )}
             {t.budgets && (
               <div className="proposal">
                 <table className="breakdown">
@@ -406,7 +442,11 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
                 {t.applied?.includes('budgets') ? (
                   <p className="status saved small">✓ Budgets applied</p>
                 ) : readOnly ? (
-                  <p className="muted small">Shared finances are read-only: the account owner can apply this from their phone.</p>
+                  sent.has(`${chatId}:${i}:budget`) ? (
+                    <p className="status saved small">✓ Sent to {ownerName} to review</p>
+                  ) : (
+                    <button type="button" disabled={sending} onClick={() => sendToThem(i, 'budget')}>Send to {ownerName} for review</button>
+                  )
                 ) : (
                   <button type="button" onClick={() => applyBudgets(i, t.budgets!)}>Apply these budgets</button>
                 )}

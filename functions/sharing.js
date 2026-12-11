@@ -1,6 +1,6 @@
 // Sharing with a partner: read-only access to the owner's finances from her own Google account.
 //
-//   shares/{email}                  { owner, ownerEmail, since } — who an email may view; written only here, read by
+//   shares/{email}                  { owner, ownerEmail, ownerName, since } — who an email may view; written only here, read by
 //                                   that email's account (firestore.rules), which then opens the app read-only
 //   users/{uid}/config/sharing      { partnerEmail, accounts: { [id]: true }, hiddenTxns: { [id]: { account, amount,
 //                                   posted, pending } }, hiddenVendors: [keyword] } — written only here (shareSet,
@@ -77,7 +77,7 @@ export const shareSet = onCall(async (req) => {
   const old = await db.collection('shares').where('owner', '==', uid).get();
   await Promise.all(old.docs.filter((d) => d.id !== email).map((d) => d.ref.delete()));
   if (email) {
-    await db.doc(`shares/${email}`).set({ owner: uid, ownerEmail: req.auth.token.email ?? '', since: Date.now() });
+    await db.doc(`shares/${email}`).set({ owner: uid, ownerEmail: req.auth.token.email ?? '', ownerName: String(req.auth.token.name ?? '').slice(0, 80), since: Date.now() });
     await sharingRef(db, uid).set({ partnerEmail: email }, { merge: true });
   } else {
     await sharingRef(db, uid).set({ partnerEmail: FieldValue.delete() }, { merge: true });
@@ -121,6 +121,9 @@ export const shareUpdate = onCall(async (req) => {
     const vendors = [...new Set([...(Array.isArray(cur.hiddenVendors) ? cur.hiddenVendors : []), ...hideVendors])].filter((k) => !unhideVendors.has(k)).slice(0, 200);
     tx.set(sharingRef(db, uid), { accounts: next, hiddenTxns: hidden, hiddenVendors: vendors }, { mergeFields: ['accounts', 'hiddenTxns', 'hiddenVendors'] });
   });
+  // Keep the name her app shows ("Send to …") current.
+  const shares = await db.collection('shares').where('owner', '==', uid).get();
+  await Promise.all(shares.docs.map((d) => d.ref.set({ ownerName: String(req.auth.token.name ?? '').slice(0, 80) }, { merge: true })));
   await refreshShared(db, uid);
   return { ok: true };
 });

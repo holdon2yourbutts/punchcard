@@ -46,6 +46,7 @@ Anyone can sign in with Google, so the functions only serve the accounts in **`A
 - She never reads your bank snapshot: a Cloud Function keeps `users/{uid}/shared/bank` with only the shared accounts and none of the hidden transactions (and their receipt splits), rebuilt on every bank refresh and every sharing change.
 - **Ask Claude** is her own: her chats live under her account (neither of you can read the other's), she has her own daily limit, and Claude sees only what's shared with her. She doesn't need to be in `ALLOWED_EMAILS`; the bank and the other Claude features stay yours alone.
 - Stop sharing removes her access at once.
+- **She can send you things** (`users/{uid}/inbox`): any Ask Claude reply (with her question), Claude's budget proposals, or a budget plan she makes on her Money tab. They land in your **Inbox** (More, and a card on Home, plus a "From your partner" notification); apply a plan's categories one by one or all, or reject it. She sees whether it was applied. The rules let her create inbox items, in a checked shape, and read only her own; she still can't change anything else.
 
 ## Notifications (`src/engine/alerts.ts`, `functions/notify.js`)
 Turn them on in **Settings → Notifications** (on iPhone, from the Home Screen app). Every hour `notifyHourly` loads each signed-up user's data, works out alerts with the app's own code (bundled into `functions/lib/shared.js`), and pushes each one once, at most four a run, outside quiet hours. The service worker shows them (`public/push-handler.js`) and a tap opens the screen they're about.

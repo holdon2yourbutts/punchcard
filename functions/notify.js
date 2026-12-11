@@ -26,7 +26,7 @@ const DEAD_TOKEN = new Set(['messaging/registration-token-not-registered', 'mess
 export async function loadSnapshot(db, uid, timeZone, now) {
   const user = `users/${uid}`;
   const { start, end } = dayRange(localNow(now, timeZone).date);
-  const [profile, schedules, budget, bank, prefs, splits, receipts, days] = await Promise.all([
+  const [profile, schedules, budget, bank, prefs, splits, receipts, days, inbox] = await Promise.all([
     db.doc(user).get(),
     db.doc(`${user}/config/schedules`).get(),
     db.doc(`${user}/config/budget`).get(),
@@ -35,6 +35,7 @@ export async function loadSnapshot(db, uid, timeZone, now) {
     db.collection(`${user}/splits`).get(),
     db.collection(`${user}/receipts`).get(),
     db.collection(`${user}/days`).where(FieldPath.documentId(), '>=', start).where(FieldPath.documentId(), '<=', end).get(),
+    db.collection(`${user}/inbox`).where('status', '==', 'new').get(),
   ]);
   return {
     rates: ratesFromDoc(profile.data()),
@@ -47,6 +48,7 @@ export async function loadSnapshot(db, uid, timeZone, now) {
     splits: Object.fromEntries(splits.docs.flatMap((d) => { const s = splitFrom(d.id, d.data()); return s ? [[d.id, s]] : []; })),
     receipts: receipts.docs.flatMap((d) => { const r = receiptFrom(d.id, d.data()); return r ? [r] : []; }),
     days: new Map(days.docs.map((d) => [d.id, dayFromDoc(d.data())])),
+    inbox: inbox.docs.map((d) => ({ id: d.id, kind: String(d.data().kind ?? ''), fromName: String(d.data().fromName ?? '') })),
   };
 }
 

@@ -12,6 +12,7 @@ import { href } from '../ui/route';
 import { rememberQuoteThemes } from '../ui/quoteStore';
 import { onPaceOver } from '../engine/spendPlan';
 import { useEffect } from 'react';
+import InboxCard from '../ui/InboxCard';
 
 /** Days of bills and deposits listed on Home. */
 const SOON_DAYS = 14;
@@ -64,6 +65,7 @@ export default function HomeView() {
 
   return (
     <>
+      {!readOnly && <InboxCard />}
       <div className="tiles">
         {safe ? (
           <a className="tile" href={href({ view: 'budget' })}>

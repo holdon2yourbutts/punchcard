@@ -7,7 +7,8 @@ const snap = (path) => ({ id: path.split('/').pop(), data: () => docs.get(path),
 const children = (path) => [...docs.keys()].filter((p) => p.startsWith(`${path}/`) && !p.slice(path.length + 1).includes('/'));
 const collection = (path, keep = () => true) => ({
   get: async () => ({ docs: children(path).filter((p) => keep(p.split('/').pop())).map(snap) }),
-  where: (_f, op, v) => collection(path, (id) => keep(id) && (op === '>=' ? id >= v : id <= v)),
+  where: (field, op, v) =>
+    collection(path, (id) => keep(id) && (field === 'status' ? docs.get(`${path}/${id}`)?.status === v : op === '>=' ? id >= v : id <= v)),
 });
 const db = {
   doc: (path) => ({ get: async () => ({ data: () => docs.get(path) }), set: async (v) => docs.set(path, v) }),
@@ -64,6 +65,14 @@ describe('notifyUser', () => {
     docs.set('users/u/config/budget', { billsById: Object.fromEntries([1, 2, 3, 4, 5, 6].map((i) => [`b${i}`, bill(`Bill ${i}`, '2026-01-12', i)])) });
     expect(await notifyUser(db, 'u', NOON)).toBe(4);
     expect(await notifyUser(db, 'u', NOON + 3600_000)).toBe(2);
+  });
+
+  it('tells the owner when their partner sends something', async () => {
+    docs.set('users/u/config/budget', {});
+    docs.set('users/u/inbox/m1', { kind: 'budget', fromName: 'Sam', status: 'new' });
+    docs.set('users/u/inbox/m2', { kind: 'note', fromName: 'Sam', status: 'read' });
+    expect(await notifyUser(db, 'u', NOON)).toBe(1);
+    expect(pushes[0].data).toMatchObject({ title: 'Sam sent a budget plan', url: '#/inbox' });
   });
 
   it('does nothing without a phone signed up', async () => {

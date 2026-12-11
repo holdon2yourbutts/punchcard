@@ -42,6 +42,23 @@ service cloud.firestore {
       allow read: if isPartnerOf(userId);
     }
 
+    // A partner can send the owner things (src/data/inbox.ts): something Ask Claude said, or a budget plan. She can
+    // create them, as herself, new, in the expected shape and size, and read back only her own. Only the owner (the
+    // first rule) changes or deletes them.
+    match /users/{userId}/inbox/{id} {
+      allow create: if isPartnerOf(userId)
+        && request.resource.data.keys().hasOnly(['from', 'fromName', 'kind', 'text', 'question', 'budgets', 'created', 'status'])
+        && request.resource.data.from == request.auth.uid
+        && request.resource.data.status == 'new'
+        && request.resource.data.created == request.time
+        && request.resource.data.kind in ['note', 'budget']
+        && request.resource.data.fromName is string && request.resource.data.fromName.size() <= 80
+        && request.resource.data.text is string && request.resource.data.text.size() <= 8000
+        && request.resource.data.question is string && request.resource.data.question.size() <= 2000
+        && (!('budgets' in request.resource.data) || (request.resource.data.budgets is map && request.resource.data.budgets.size() <= 60));
+      allow read: if isPartnerOf(userId) && resource.data.from == request.auth.uid;
+    }
+
     // Who shares with you: readable by that email's own account only.
     match /shares/{email} {
       allow read: if signedInEmail() && request.auth.token.email.lower() == email;

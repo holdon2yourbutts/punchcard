@@ -28,7 +28,7 @@ const READ_ONLY = () => Promise.reject(new Error("You're viewing shared finances
  * `uid` is whose finances are shown; a partner (`readOnly`) sees the owner's, with the bank limited to what's shared,
  * and has her own Ask Claude chats under `selfUid`.
  */
-export function UserDataProvider({ uid, selfUid = uid, readOnly = false, children }: { uid: string; selfUid?: string; readOnly?: boolean; children: ReactNode }) {
+export function UserDataProvider({ uid, selfUid = uid, readOnly = false, ownerName = '', selfName = '', children }: { uid: string; selfUid?: string; readOnly?: boolean; ownerName?: string; selfName?: string; children: ReactNode }) {
   const [rates, setRates] = useState<RateChange[] | null>(null);
   const [tax, setTax] = useState<TaxSettings | null>(null);
   const [scheduleSet, setScheduleSet] = useState<ScheduleSet | null>(null);
@@ -119,6 +119,8 @@ export function UserDataProvider({ uid, selfUid = uid, readOnly = false, childre
       selfUid,
       readOnly,
       sharing,
+      ownerName,
+      selfName,
       rates,
       scheduleSet,
       schedules,
@@ -145,7 +147,7 @@ export function UserDataProvider({ uid, selfUid = uid, readOnly = false, childre
       saveReceipt: w((r) => saveReceipt(uid, r)),
       deleteReceipt: w((id) => deleteReceipt(uid, id)),
     };
-  }, [uid, selfUid, readOnly, sharing, rates, tax, scheduleSet, budget, payslips, bank, shownBank, bankPrefs, splits, receipts, today, live, range]);
+  }, [uid, selfUid, readOnly, sharing, ownerName, selfName, rates, tax, scheduleSet, budget, payslips, bank, shownBank, bankPrefs, splits, receipts, today, live, range]);
 
   if (!value) return error ? <p className="warn">{error}</p> : <p className="muted">Loading…</p>;
   return <UserDataContext.Provider value={value}>{children}</UserDataContext.Provider>;

@@ -17,6 +17,7 @@ import MoreView from './views/MoreView';
 import TransactionsView from './views/TransactionsView';
 import BudgetView from './views/BudgetView';
 import PaychecksView from './views/PaychecksView';
+import InboxView from './views/InboxView';
 import ErrorBoundary from './ui/ErrorBoundary';
 import ClaudeSheet from './ui/ClaudeSheet';
 import TabIcon from './ui/TabIcon';
@@ -72,7 +73,7 @@ const PARTNER_TABS: { view: View; label: string; icon: string }[] = [
   { view: 'more', label: 'More', icon: 'more' },
 ];
 const forViewer = (r: Route, partner: boolean): Route =>
-  partner && isWork(r.view) ? { view: 'paychecks' } : !partner && r.view === 'paychecks' ? { view: 'pay' } : r;
+  partner && isWork(r.view) ? { view: 'paychecks' } : partner && r.view === 'inbox' ? { view: 'more' } : !partner && r.view === 'paychecks' ? { view: 'pay' } : r;
 /** The last place visited on each page, so the Work switcher goes back to the day or period you were on. */
 const lastOfView = new Map<View, string>();
 
@@ -89,6 +90,7 @@ const TITLES: Record<View, string> = {
   schedules: 'Schedules',
   settings: 'Settings',
   paychecks: 'Paychecks',
+  inbox: 'Inbox',
 };
 
 /** The tab a page belongs to: pages that aren't tabs live under More. */
@@ -115,6 +117,7 @@ function Screen({ route }: { route: Route }) {
     case 'transactions': return <TransactionsView key={route.category ?? 'all'} category={route.category} />;
     case 'pay': return <PayView period={route.period} />;
     case 'paychecks': return <PaychecksView />;
+    case 'inbox': return <InboxView />;
     default: return <HomeView />;
   }
 }
@@ -235,6 +238,10 @@ function useShare(email: string | null | undefined): Share | null | undefined {
   return found?.email === email ? found.share : undefined;
 }
 
+/** "Jordan" from "Jordan Smith", or the start of the email when there's no name. */
+const firstName = (name: string | null | undefined, email: string | null | undefined) =>
+  name?.trim().split(/s+/)[0] || email?.split('@')[0] || '';
+
 function Shell() {
   const { user } = useAuth();
   const asked = useRoute();
@@ -262,7 +269,14 @@ function Shell() {
       {!partner && isWork(route.view) && <WorkSwitcher route={route} />}
       {/* key: a different user gets fresh state with none of the previous user's data */}
       {share && <p className="shared-banner">Viewing {share.ownerEmail || 'shared'} finances · read-only</p>}
-      <UserDataProvider key={`${user.uid}:${share?.owner ?? ''}`} uid={share?.owner ?? user.uid} selfUid={user.uid} readOnly={!!share}>
+      <UserDataProvider
+        key={`${user.uid}:${share?.owner ?? ''}`}
+        uid={share?.owner ?? user.uid}
+        selfUid={user.uid}
+        readOnly={!!share}
+        ownerName={share ? firstName(share.ownerName, share.ownerEmail) : firstName(user.displayName, user.email)}
+        selfName={firstName(user.displayName, user.email)}
+      >
         <Pages route={route} />
         <ClaudeSheet />
       </UserDataProvider>

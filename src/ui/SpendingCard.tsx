@@ -16,6 +16,7 @@ export default function SpendingCard({
   budgets,
   lastMonth,
   onSave,
+  proposeTo,
 }: {
   status: BudgetStatus;
   monthName: string;
@@ -28,6 +29,8 @@ export default function SpendingCard({
   lastMonth: Record<string, number>;
   /** Saves edited budgets; none for a partner's read-only view. */
   onSave?: (b: Budgets) => Promise<void>;
+  /** A partner's view: the edit form drafts a plan and onSave sends it to this person to review, instead of saving. */
+  proposeTo?: string;
 }) {
   const [editing, setEditing] = useState<Record<string, string> | null>(null);
   const [error, setError] = useState('');
@@ -55,7 +58,7 @@ export default function SpendingCard({
       setEditing(null);
     } catch (err) {
       console.error(err);
-      setError("Couldn't save. Check your connection and try again.");
+      setError(proposeTo ? `Couldn't send that to ${proposeTo}. Check your connection and try again.` : "Couldn't save. Check your connection and try again.");
     } finally {
       setSaving(false);
     }
@@ -101,7 +104,7 @@ export default function SpendingCard({
           </table>
           {error && <p className="warn">{error}</p>}
           <div className="row">
-            <button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save budgets'}</button>
+            <button type="submit" disabled={saving}>{saving ? (proposeTo ? 'Sending…' : 'Saving…') : proposeTo ? `Send to ${proposeTo} for review` : 'Save budgets'}</button>
             <button type="button" className="ghost" onClick={() => setEditing(null)}>Cancel</button>
           </div>
         </form>
@@ -146,7 +149,7 @@ export default function SpendingCard({
             {onSave && (
               <>
                 <span className="muted"> · </span>
-                <button type="button" className="code-link" onClick={startEdit}>{budgeted ? 'Edit budgets' : 'Set budgets'}</button>
+                <button type="button" className="code-link" onClick={startEdit}>{proposeTo ? 'Plan budgets' : budgeted ? 'Edit budgets' : 'Set budgets'}</button>
               </>
             )}
           </p>
