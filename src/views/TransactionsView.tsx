@@ -380,7 +380,7 @@ function TxnRow({ t, split, category, source, keyword, bill, account, checked, s
             {!bill && !split && (source === 'guess' ? ' (guess)' : source === 'keyword' ? ` ("${keyword}")` : '')}
             {account && ` · ${account}`}
             {t.pending && ' · pending'}
-            {hidden && <span className="badge"> hidden from partner</span>}
+            {hidden && <span className="badge"> · Hidden</span>}
           </span>
         </span>
         <span className={`flow-amount${t.amount > 0 ? ' up' : ''}`}>{t.amount > 0 ? '+' : '−'}{money(Math.abs(t.amount))}</span>
