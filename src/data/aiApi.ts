@@ -94,6 +94,24 @@ export const readReceipt = (
   confirm = false,
 ) => call<ReceiptRead>('aiReceipt', { image, mediaType: 'image/jpeg', ...opts, confirm });
 
+export interface BillRead {
+  readable: boolean;
+  payee: string;
+  amountDue: number;
+  /** A smaller minimum payment, or 0. */
+  minimumDue: number;
+  /** YYYY-MM-DD, or '' when none is shown. */
+  dueDate: string;
+  /** Looks like a regular monthly bill rather than a one-off. */
+  recurring: boolean;
+  /** What it's for, a few words (no account numbers). */
+  about: string;
+  note: string;
+}
+
+/** Claude reads a photo of a bill from the mail (a JPEG, base64, no data: prefix). */
+export const readBill = (image: string, confirm = false) => call<BillRead>('aiBill', { image, mediaType: 'image/jpeg', confirm });
+
 /**
  * A photo shrunk for sending: at most 2000 px on its long side, as JPEG, base64 without the data: prefix. Receipt
  * text stays readable and the upload stays well under a megabyte or two.

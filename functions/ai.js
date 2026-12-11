@@ -414,6 +414,70 @@ export const aiReceipt = onCall({ secrets: [anthropicKey], timeoutSeconds: 180, 
   };
 });
 
+// ---- Bills from the mail ----
+
+const BILL_SCHEMA = {
+  type: 'object',
+  properties: {
+    readable: { type: 'boolean', description: 'False when the image isn’t a bill, invoice or statement asking for payment, or is too blurry to read the amount.' },
+    payee: { type: 'string', description: 'Who gets paid, short and readable ("Kaiser Permanente", "City of Fresno Water", "DMV").' },
+    amountDue: { type: 'number', description: 'The amount to pay now ("amount due", "total due", "balance due", "please pay"), in dollars.' },
+    minimumDue: { type: 'number', description: 'A smaller minimum payment if one is offered, else 0.' },
+    dueDate: { type: 'string', description: 'Payment due date as YYYY-MM-DD, or empty when none is shown (e.g. "due upon receipt").' },
+    recurring: { type: 'boolean', description: 'True when it looks like a regular monthly bill (utility, phone, subscription statement) rather than a one-off.' },
+    about: { type: 'string', description: 'A few words on what it’s for ("ER visit Nov 3", "vehicle registration", "property tax, 1st installment"). Never include account, member, policy or card numbers.' },
+    note: { type: 'string', description: 'One short sentence when something needs a look (past-due amount included, payment plan offered, insurance still pending, amount hard to read); else empty.' },
+  },
+  required: ['readable', 'payee', 'amountDue', 'minimumDue', 'dueDate', 'recurring', 'about', 'note'],
+  additionalProperties: false,
+};
+
+const BILL_SYSTEM = `You read a photo of a bill that came in the mail (or a screenshot of one) for a personal budgeting app, so it can be added to the bills they need to pay.
+
+- Read who to pay, the amount due now, and the due date. If the statement shows both a statement balance and a past-due amount, the amount due is the total they're asked to pay by the due date; mention the past-due part in note.
+- An "explanation of benefits" from an insurer is not a bill ("this is not a bill"): readable false, and say so in note.
+- Never copy account, member, policy, card or reference numbers into any field.
+- Dates: use today's date (given) to pick the right year when the bill omits it.`;
+
+/** Account, member and card numbers out of text Claude returns (runs of 5+ digits, with spaces or dashes). */
+const scrub = (s) => s.replace(/\b(?:\d[ -]?){5,}\b/g, '…').replace(/\s+/g, ' ').trim();
+
+export const aiBill = onCall({ secrets: [anthropicKey], timeoutSeconds: 120, memory: '512MiB' }, async (req) => {
+  const uid = requireUser(req);
+  const d = req.data ?? {};
+  const image = typeof d.image === 'string' ? d.image : '';
+  const mediaType = ['image/jpeg', 'image/png', 'image/webp'].includes(d.mediaType) ? d.mediaType : 'image/jpeg';
+  if (!image || image.length > 7_000_000 || !/^[A-Za-z0-9+/=]+$/.test(image.slice(0, 200))) throw new HttpsError('invalid-argument', 'That photo didn’t come through. Try taking it again.');
+  await spend(uid, { confirmed: d.confirm === true });
+  const res = await ask({
+    system: [{ type: 'text', text: BILL_SYSTEM }],
+    effort: 'low',
+    maxTokens: 4000,
+    schema: BILL_SCHEMA,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: mediaType, data: image } },
+          { type: 'text', text: `Today is ${pacificDay()}.` },
+        ],
+      },
+    ],
+  });
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 0);
+  const amountDue = num(res?.amountDue);
+  return {
+    readable: res?.readable !== false && amountDue > 0,
+    payee: scrub(str(res?.payee, 80)),
+    amountDue,
+    minimumDue: num(res?.minimumDue),
+    dueDate: /^\d{4}-\d{2}-\d{2}$/.test(res?.dueDate ?? '') ? res.dueDate : '',
+    recurring: res?.recurring === true,
+    about: scrub(str(res?.about, 120)),
+    note: scrub(str(res?.note, 300)),
+  };
+});
+
 // ---- Suggested questions ----
 
 const SUGGEST_SCHEMA = {

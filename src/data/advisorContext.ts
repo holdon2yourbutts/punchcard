@@ -266,6 +266,7 @@ export function advisorContext(
         paidFrom: from ? `${from.id} (${from.name})` : 'not assigned',
         comesOutOf: billAccount(b, mp.billsAccounts.length > 0),
         ...(b.autopay ? { autopay: true } : {}),
+        ...(b.note ? { note: scrubNumbers(b.note) } : {}),
       };
     }),
     paidOffBills: budget.bills.filter((b) => b.paidOff && b.paidOff <= today).map((b) => `${b.name} (${r(monthlyAmount(b.amount, b.recurrence.frequency))}/mo, paid off ${b.paidOff})`),

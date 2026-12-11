@@ -218,6 +218,7 @@ function budgetFromDoc(d: DocumentData | undefined): Budget {
       account: b.account === 'bills' || b.account === 'everyday' || b.account === 'card' ? b.account : undefined,
       paidOff: isDate(b.paidOff) ? b.paidOff : undefined,
       unpaid: arr<unknown>(b.unpaid).filter(isDate),
+      note: typeof b.note === 'string' && b.note.trim() ? b.note.trim().slice(0, 200) : undefined,
     }];
   });
   const incomes = arr<DocumentData>(d?.incomes).flatMap((x, i): Income[] => {

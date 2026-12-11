@@ -4,6 +4,7 @@ import { isDate } from '../engine/dates';
 import { trackWrite } from '../data/store';
 import { useUserData } from '../data/userData';
 import { fmtDate, money } from '../ui/format';
+import BillScan from '../ui/BillScan';
 import Fold from '../ui/Fold';
 import { recentActuals } from '../engine/bank';
 import { accountRoles, billAccount, setAsideAccount, withRole } from '../engine/accounts';
@@ -18,7 +19,7 @@ const n = (v: string) => (v === '' ? 0 : Number(v));
 const rec = (r: Recurrence) => ({ frequency: r.frequency, start: r.start, end: r.end ?? null, monthDay: r.monthDay ?? null });
 const shape = (b: Budget) =>
   JSON.stringify({
-    bills: b.bills.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), added: x.added ?? null, autopay: !!x.autopay, from: x.from ?? null, account: x.account ?? null, paidOff: x.paidOff ?? null })),
+    bills: b.bills.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), added: x.added ?? null, autopay: !!x.autopay, from: x.from ?? null, account: x.account ?? null, paidOff: x.paidOff ?? null, note: x.note ?? null })),
     incomes: b.incomes.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), earlyOnHolidays: x.earlyOnHolidays, dayEarly: !!x.dayEarly })),
     setAsides: (b.setAsides ?? []).map((x) => ({ id: x.id, name: x.name, amount: x.amount, account: x.account ?? null })),
   });
@@ -157,6 +158,14 @@ export default function BillsView() {
     <>
       <Fold card title="Bills" summary={`${plural(running.length, 'bill')} · ≈ ${money(perMonth(running))} a month`}>
         <p className="muted small">≈ {money(perMonth(running))} a month. Tick bills off as paid on Home.</p>
+        <BillScan
+          today={today}
+          onRead={(bill) => {
+            setFresh([...fresh, bill.id]);
+            setDraft({ ...draft, bills: [...draft.bills, bill] });
+            setMessage('');
+          }}
+        />
         {running.map((b) => (
           <Fold key={b.id} title={b.name || 'New bill'} summary={`${itemSummary(b.amount, b.recurrence)}${b.autopay ? ' · autopay' : ''}`} open={fresh.includes(b.id)}>
             <div className="row item-fields">
@@ -182,6 +191,10 @@ export default function BillsView() {
                 </label>
               )}
             </div>
+            <label className="bill-note">
+              Note
+              <input value={b.note ?? ''} placeholder="What it's for (optional)" maxLength={200} onChange={(e) => setBill(b.id, { note: e.target.value || undefined })} />
+            </label>
             <label className="check">
               <input type="checkbox" checked={!!b.autopay} onChange={(e) => setBill(b.id, { autopay: e.target.checked })} />
               Autopay (counts as paid on its due date)

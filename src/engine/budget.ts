@@ -41,6 +41,8 @@ export interface Bill {
   account?: 'bills' | 'everyday' | 'card';
   /** Paid off on this date (the last payment): no more due dates after it, and it's out of the monthly costs. */
   paidOff?: string;
+  /** What it's for, in a few words (a scanned bill fills it in: "ER visit Nov 3"). No account numbers. */
+  note?: string;
   /** Due dates they marked as not paid (an autopay that didn't go through, a bill that's late): still owed, whatever autopay says. */
   unpaid?: string[];
 }

@@ -605,3 +605,9 @@ a.button-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 
 .card-plan strong { flex-basis: 100%; }
 .card-plan label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9em; }
 .card-plan input { width: 110px; }
+
+/* Scanning a bill from the mail */
+.bill-scan { margin: 8px 0 12px; }
+.bill-scan-done { margin: 8px 0 0; }
+.bill-note { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
+.bill-note input { width: 100%; }
