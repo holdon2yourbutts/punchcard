@@ -468,6 +468,18 @@ main.app { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
   box-shadow: 0 6px 18px rgb(0 0 0 / .22);
 }
 body:has(dialog.sheet[open]) { overflow: hidden; }
+/* Save and Undo for unsaved changes (src/ui/SaveBar.tsx): docked above the tab bar, in the Ask Claude button's spot. */
+.save-bar {
+  position: fixed; z-index: 29; left: 0; right: 0; bottom: calc(61px + env(safe-area-inset-bottom));
+  display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap;
+  max-width: 720px; margin: 0 auto; padding: 10px 16px;
+  background: color-mix(in srgb, var(--card) 96%, transparent); backdrop-filter: blur(10px);
+  border-top: 1px solid var(--line); box-shadow: 0 -4px 14px rgb(0 0 0 / .12);
+}
+.save-bar p { margin: 0; min-width: 0; }
+.save-bar .row-buttons { margin-left: auto; }
+.save-bar button:not(.ghost) { min-width: 96px; }
+body:has(.save-bar) .fab { display: none; }
 dialog.sheet {
   position: fixed; inset: auto 0 0 0; width: 100%; max-width: 720px; height: min(88dvh, 820px); max-height: none; margin: 0 auto; padding: 0;
   border: 1px solid var(--line); border-bottom: none; border-radius: 18px 18px 0 0; background: var(--card); color: var(--fg);

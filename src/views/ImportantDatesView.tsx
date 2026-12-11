@@ -4,6 +4,7 @@ import { useUserData } from '../data/userData';
 import { DATE_KINDS, HOLIDAYS, nextOccurrence, type DateKind, type HolidayId, type ImportantDate } from '../engine/importantDates';
 import { fmtDate } from '../ui/format';
 import Fold from '../ui/Fold';
+import SaveBar from '../ui/SaveBar';
 
 const newId = () => (crypto.randomUUID?.() ?? String(Date.now() + Math.random())).slice(0, 8);
 const EMPTY = { name: '', kind: 'birthday' as DateKind, date: '', yearly: true, amount: '' };
@@ -115,12 +116,7 @@ export default function ImportantDatesView() {
         </>
       )}
 
-      {unnamed && <p className="warn">Every date needs a name.</p>}
-      <div className="row-buttons">
-        <button onClick={save} disabled={!dirty || unnamed}>Save</button>
-        {dirty && <button className="ghost" onClick={() => setDraft(saved)}>Undo changes</button>}
-      </div>
-      {message && !dirty && <p className="muted status">{message}</p>}
+      <SaveBar dirty={dirty} message={message} problem={unnamed && 'Every date needs a name.'} onSave={save} onUndo={() => setDraft(saved)} />
     </Fold>
   );
 }

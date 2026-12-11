@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { CHECK_SOURCES, FREQUENCIES, monthlyAmount, nextOccurrence, type Bill, type Budget, type Frequency, type Income, type Recurrence, type DateShift, type SetAside } from '../engine/budget';
+import { CHECK_SOURCES, FREQUENCIES, monthlyAmount, nextOccurrence, rebaseBills, type Bill, type Budget, type Frequency, type Income, type Recurrence, type DateShift, type SetAside } from '../engine/budget';
 import { isDate } from '../engine/dates';
 import { trackWrite } from '../data/store';
 import { useUserData } from '../data/userData';
 import { fmtDate, money } from '../ui/format';
 import BillScan from '../ui/BillScan';
 import Fold from '../ui/Fold';
+import SaveBar from '../ui/SaveBar';
 import { recentActuals } from '../engine/bank';
 import { accountRoles, billAccount, setAsideAccount, withRole } from '../engine/accounts';
 
@@ -17,9 +18,11 @@ const n = (v: string) => (v === '' ? 0 : Number(v));
  * they're ticked on Home and saved right away.
  */
 const rec = (r: Recurrence) => ({ frequency: r.frequency, start: r.start, end: r.end ?? null, monthDay: r.monthDay ?? null });
+const billShape = (x: Bill) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), added: x.added ?? null, autopay: !!x.autopay, from: x.from ?? null, account: x.account ?? null, paidOff: x.paidOff ?? null, note: x.note ?? null });
+const sameBill = (a: Bill, b: Bill) => JSON.stringify(billShape(a)) === JSON.stringify(billShape(b));
 const shape = (b: Budget) =>
   JSON.stringify({
-    bills: b.bills.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), added: x.added ?? null, autopay: !!x.autopay, from: x.from ?? null, account: x.account ?? null, paidOff: x.paidOff ?? null, note: x.note ?? null })),
+    bills: b.bills.map(billShape),
     incomes: b.incomes.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), earlyOnHolidays: x.earlyOnHolidays, dayEarly: !!x.dayEarly })),
     setAsides: (b.setAsides ?? []).map((x) => ({ id: x.id, name: x.name, amount: x.amount, account: x.account ?? null })),
   });
@@ -93,13 +96,18 @@ export default function BillsView() {
   const hasCard = withRole(roles, accounts, 'card').length > 0;
   const hasSavings = withRole(roles, accounts, 'savings').length > 0;
   const [draft, setDraft] = useState<Budget>(budget);
+  /** What the draft started from, to tell which bills were edited on this page. */
+  const [base, setBase] = useState<Budget>(budget);
+  const reset = (b: Budget) => {
+    setDraft(b);
+    setBase(b);
+  };
   const [message, setMessage] = useState('');
   const [saving, setSaving] = useState(false);
   /** Bills and income added since the page opened: they start open, ready to fill in. */
   const [fresh, setFresh] = useState<string[]>([]);
   const today = env.today;
-  const dirty = shape(draft) !== shape(budget);
-  const failed = message.startsWith("Couldn't");
+  const dirty = shape(draft) !== shape(base);
   const invalid =
     draft.bills.some((b) => !b.name.trim() || !isDate(b.recurrence.start)) ||
     draft.incomes.some((i) => !i.name.trim() || !isDate(i.recurrence.start)) ||
@@ -112,14 +120,14 @@ export default function BillsView() {
   const blank = (): Recurrence => ({ frequency: 'monthly', start: today, end: null });
 
   const save = async () => {
-    // Keep paid and not-paid marks made on Home or Cash flow since this page opened.
-    // The paycheck deposit option lives in Settings: keep whatever is saved there.
-    const next: Budget = { ...draft, paycheckDayEarly: budget.paycheckDayEarly, bills: draft.bills.map((b) => { const saved = budget.bills.find((x) => x.id === b.id); return { ...b, paid: saved?.paid ?? b.paid, unpaid: saved?.unpaid ?? b.unpaid }; }) };
+    // Only the bills edited here are saved from this page: paid marks made on Home and bills changed on another
+    // device since it opened are kept. The paycheck deposit option lives in Settings: keep whatever is saved there.
+    const next: Budget = { ...draft, paycheckDayEarly: budget.paycheckDayEarly, bills: rebaseBills(base.bills, draft.bills, budget.bills, sameBill) };
     setSaving(true);
     setMessage('');
     try {
       const outcome = await trackWrite(saveBudget({ bills: next.bills, incomes: next.incomes, setAsides: next.setAsides }),(ok) => setMessage(ok ? 'Saved.' : "Couldn't save. Check your connection and try again."));
-      setDraft(next);
+      reset(next);
       setMessage(outcome === 'queued' ? 'Saved on this device — will sync when you are back online.' : 'Saved.');
     } catch (e) {
       console.error(e);
@@ -282,16 +290,14 @@ export default function BillsView() {
         <button className="ghost" onClick={() => setDraft({ ...draft, setAsides: [...setAsides, { id: newId(), name: '', amount: 0 }] })}>+ Add set-aside</button>
       </Fold>
 
-      <section className="card">
-        {invalid && <p className="warn">Every bill and income needs a name and a date, and every set-aside a name.</p>}
-        <div className="row-buttons">
-          <button onClick={save} disabled={!dirty || invalid || saving}>{saving ? 'Saving…' : 'Save'}</button>
-          {dirty && !saving && <button className="ghost" onClick={() => setDraft(budget)}>Undo changes</button>}
-        </div>
-        {failed && <p className="warn">{message}</p>}
-        {dirty && !saving && !failed && <p className="muted status">Unsaved changes.</p>}
-        {message && !failed && !dirty && <p className="status saved">✓ {message}</p>}
-      </section>
+      <SaveBar
+        dirty={dirty}
+        saving={saving}
+        message={message}
+        problem={invalid && 'Every bill and income needs a name and a date, and every set-aside a name.'}
+        onSave={save}
+        onUndo={() => reset(budget)}
+      />
     </>
   );
 }

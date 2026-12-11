@@ -45,6 +45,31 @@ export interface Bill {
   note?: string;
   /** Due dates they marked as not paid (an autopay that didn't go through, a bill that's late): still owed, whatever autopay says. */
   unpaid?: string[];
+  /** Where it sits in the list (bills are saved by id, which has no order). Set when it's first saved. */
+  order?: number;
+}
+
+/**
+ * The bills to save from a page edited since `base` was loaded, now that `current` is the latest saved copy (another
+ * device may have saved since):
+ * - bills edited on the page (`same` says they differ from `base`) take the page's version, with the latest paid marks;
+ * - bills not touched on the page keep the latest saved version, or stay gone if another device removed them;
+ * - bills removed on the page go, and bills another device added stay.
+ */
+export function rebaseBills(base: Bill[], draft: Bill[], current: Bill[], same: (a: Bill, b: Bill) => boolean): Bill[] {
+  const was = new Map(base.map((b) => [b.id, b]));
+  const now = new Map(current.map((b) => [b.id, b]));
+  const out: Bill[] = [];
+  for (const b of draft) {
+    const before = was.get(b.id);
+    const latest = now.get(b.id);
+    if (!before) out.push(b); // added on the page
+    else if (same(before, b)) { if (latest) out.push(latest); } // untouched here
+    else out.push(latest ? { ...b, paid: latest.paid, unpaid: latest.unpaid } : b); // edited here
+  }
+  const onPage = new Set(draft.map((b) => b.id));
+  for (const b of current) if (!onPage.has(b.id) && !was.has(b.id)) out.push(b); // added elsewhere
+  return out;
 }
 
 /** Bills still running: not paid off, and not past their end date. Paid-off bills stay saved for history. */

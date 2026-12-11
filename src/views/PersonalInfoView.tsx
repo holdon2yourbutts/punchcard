@@ -4,6 +4,7 @@ import { useUserData } from '../data/userData';
 import { ageText, EMPTY_HOUSEHOLD, NOTES_MAX, RELATIONSHIPS, type Household, type Relationship } from '../engine/household';
 import Fold from '../ui/Fold';
 import { parseDate } from '../engine/dates';
+import SaveBar from '../ui/SaveBar';
 
 const newId = () => (crypto.randomUUID?.() ?? String(Date.now() + Math.random())).slice(0, 8);
 
@@ -131,12 +132,7 @@ export default function PersonalInfoView() {
           onChange={(e) => setDraft({ ...draft, notes: e.target.value })} />
       </label>
 
-      {badYear && <p className="warn">Check the birth year.</p>}
-      <div className="row-buttons">
-        <button onClick={save} disabled={!dirty || badYear}>Save</button>
-        {dirty && <button className="ghost" onClick={() => setDraft(saved)}>Undo changes</button>}
-      </div>
-      {message && !dirty && <p className="muted status">{message}</p>}
+      <SaveBar dirty={dirty} message={message} problem={badYear && 'Check the birth year.'} onSave={save} onUndo={() => setDraft(saved)} />
     </Fold>
   );
 }

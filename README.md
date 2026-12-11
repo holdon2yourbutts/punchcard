@@ -46,7 +46,7 @@ Everything a user owns lives under `users/{uid}`, and the rules allow only that 
 |---|---|
 | `users/{uid}` | profile: `rates` (base rate history, `[{from, rate}]`) |
 | `users/{uid}/config/schedules` | `firstStart` + `schedules` in date order (`name`, `endDate`, `cycleLength`, `pattern`) |
-| `users/{uid}/config/budget` | `bills` (`name`, `amount`, `recurrence`, `paid` due dates, `added`) and `incomes` (`name`, `amount`, `recurrence`, `earlyOnHolidays`) |
+| `users/{uid}/config/budget` | `billsById` (by bill id: `name`, `amount`, `recurrence`, `paid` due dates, `added`, `order`), `incomes` (`name`, `amount`, `recurrence`, `earlyOnHolidays`), set-asides, important dates, household. Each bill, and each paid date, saves on its own, so two devices don’t overwrite each other. Budgets saved before that have a `bills` list, read until the first bills save and then left as a fallback for devices still on an older version. |
 | `users/{uid}/days/{YYYY-MM-DD}` | one day: `punches`, `entries`, optional `override` (`dayType`, `schedule`) |
 
 - The day editor saves 0.8 s after the last edit, and immediately when you change dates or leave the page. Opening a date without editing doesn't create a document.

@@ -14,7 +14,7 @@ import { arrayUnion, collection, deleteDoc, deleteField, doc, documentId, onSnap
 import type { Payslip, Payslips } from '../engine/payslips';
 import { DATE_KINDS, HOLIDAYS, type ImportantDate } from '../engine/importantDates';
 import { db } from '../firebase';
-import { patchData } from './patch';
+import { itemsPatch, patchData, withOrder } from './patch';
 import { chatFrom, chatTitle, isExpired, MAX_TURNS, pruneChats, type SavedChat } from './advisorChats';
 import { isDate, localToday } from '../engine/dates';
 import type { BankAccount, BankPrefs, BankSnapshot, BankTxn, BillLink } from '../engine/bank';
@@ -203,8 +203,25 @@ function recurrenceFromDoc(d: DocumentData | undefined): Recurrence | null {
   return { frequency: oneOf(d.frequency, FREQS, 'monthly'), start: d.start, end: isDate(d.end) ? d.end : null, monthDay };
 }
 
+/**
+ * Bills are saved in `billsById` (keyed by id) so each one, and each paid mark, saves on its own. Budgets saved
+ * before then have a `bills` list: it's read until the first bills save writes `billsById`, and left in place after
+ * that, so a device still on an older version of the app keeps its bills.
+ */
+const isMap = (v: unknown): v is Record<string, DocumentData> => !!v && typeof v === 'object' && !Array.isArray(v);
+const savedBills = (d: DocumentData | undefined): DocumentData[] =>
+  isMap(d?.billsById)
+    ? Object.entries(d.billsById)
+        .filter(([, b]) => isMap(b))
+        .map(([id, b]): DocumentData => ({ ...b, id }))
+        .sort((a, b) => (num(a.order, Infinity) - num(b.order, Infinity)) || String(a.id).localeCompare(String(b.id)))
+    : arr<DocumentData>(d?.bills);
+
+/** Whether each user's budget already saves bills by id (from the last snapshot). */
+const billsMapped = new Map<string, boolean>();
+
 function budgetFromDoc(d: DocumentData | undefined): Budget {
-  const bills = arr<DocumentData>(d?.bills).flatMap((b, i): Bill[] => {
+  const bills = savedBills(d).flatMap((b, i): Bill[] => {
     const recurrence = recurrenceFromDoc(b.recurrence);
     if (!recurrence) return [];
     return [{
@@ -220,6 +237,7 @@ function budgetFromDoc(d: DocumentData | undefined): Budget {
       paidOff: isDate(b.paidOff) ? b.paidOff : undefined,
       unpaid: arr<unknown>(b.unpaid).filter(isDate),
       note: typeof b.note === 'string' && b.note.trim() ? b.note.trim().slice(0, 200) : undefined,
+      order: typeof b.order === 'number' && Number.isFinite(b.order) ? b.order : undefined,
     }];
   });
   const incomes = arr<DocumentData>(d?.incomes).flatMap((x, i): Income[] => {
@@ -264,12 +282,29 @@ function budgetFromDoc(d: DocumentData | undefined): Budget {
 }
 
 export function watchBudget(uid: string, onData: (b: Budget) => void, onError: (e: Error) => void) {
-  return onSnapshot(budgetRef(uid), (snap) => onData(budgetFromDoc(snap.data())), onError);
+  return onSnapshot(
+    budgetRef(uid),
+    (snap) => {
+      billsMapped.set(uid, isMap(snap.data()?.billsById));
+      onData(budgetFromDoc(snap.data()));
+    },
+    onError,
+  );
 }
 
-/** Saves only the fields given (each replaced whole), so another device's edits to the rest aren't overwritten. */
-export function saveBudget(uid: string, patch: Partial<Budget>): Promise<void> {
-  const { data, fields } = patchData(patch);
+/**
+ * Saves only the fields given, so another device's edits to the rest aren't overwritten. Bills save one at a time
+ * against `before` (the copy they were changed from): only bills added, removed or changed are written, only the
+ * properties that changed, and paid / not-paid marks date by date.
+ */
+export function saveBudget(uid: string, patch: Partial<Budget>, before?: Budget): Promise<void> {
+  const { bills, ...rest } = patch;
+  const { data, fields } = patchData(rest);
+  if (bills) {
+    const b = itemsPatch('billsById', withOrder(bills), billsMapped.get(uid) && before ? before.bills : null, ['paid', 'unpaid']);
+    Object.assign(data, b.data);
+    fields.push(...b.fields);
+  }
   return setDoc(budgetRef(uid), data, { mergeFields: fields });
 }
 

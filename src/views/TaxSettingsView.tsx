@@ -6,6 +6,7 @@ import { useUserData } from '../data/userData';
 import TaxBreakdown from '../ui/TaxBreakdown';
 import Fold from '../ui/Fold';
 import { fmtDate, money } from '../ui/format';
+import SaveBar from '../ui/SaveBar';
 
 const newId = () => (crypto.randomUUID?.() ?? String(Date.now())).slice(0, 8);
 const n = (v: string) => (v === '' ? 0 : Number(v));
@@ -230,13 +231,13 @@ export default function TaxSettingsView() {
       <p className="muted small">Imputed income is taxable pay you don't receive, such as group-term life insurance. It's on your payslip.</p>
       </Fold>
 
-      {invalid && <p className="warn">Every deduction needs a name, and an end date after its start.</p>}
-      <div className="row-buttons">
-        <button onClick={() => save()} disabled={!dirty || invalid}>Save</button>
-        {dirty && tax && <button className="ghost" onClick={() => setDraft(tax)}>Undo changes</button>}
-      </div>
-      {dirty && <p className="muted small">Unsaved changes.</p>}
-      {message && !dirty && <p className="muted status">{message}</p>}
+      <SaveBar
+        dirty={dirty}
+        message={message}
+        problem={invalid && 'Every deduction needs a name, and an end date after its start.'}
+        onSave={() => save()}
+        onUndo={tax ? () => setDraft(tax) : undefined}
+      />
 
       <Fold title="Check against a payslip">
       <p className="muted small">Enter a payslip's gross pay to compare its taxes and net pay with these settings.</p>

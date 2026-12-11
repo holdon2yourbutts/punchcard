@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { arrayRemove, arrayUnion, deleteField, FieldPath, serverTimestamp } from 'firebase/firestore';
-import { changedKeys, patchData } from './patch';
+import { changedKeys, itemsPatch, patchData, withOrder } from './patch';
 
 const eq = (a: unknown, b: { isEqual: (x: never) => boolean }) => b.isEqual(a as never);
 
@@ -48,5 +48,48 @@ describe('patchData', () => {
 describe('changedKeys', () => {
   it('compares values, objects included', () => {
     expect(changedKeys({ a: 1, b: { x: 1 }, c: 3 }, { a: 1, b: { x: 2 }, d: 4 })).toEqual(['b', 'c', 'd']);
+  });
+});
+
+describe('withOrder', () => {
+  it('numbers new items after the highest so far, keeping the rest', () => {
+    expect(withOrder([{ id: 'a', order: 4 }, { id: 'b' }, { id: 'c', order: 1 }, { id: 'd' }]).map((x) => x.order)).toEqual([4, 5, 1, 6]);
+    expect(withOrder<{ id: string; order?: number }>([{ id: 'a' }, { id: 'b' }]).map((x) => x.order)).toEqual([0, 1]);
+  });
+});
+
+describe('itemsPatch', () => {
+  const rent = { id: 'r', name: 'Rent', amount: 1500, paid: ['2026-11-01'], order: 0 };
+  const phone = { id: 'p', name: 'Phone', amount: 80, paid: [] as string[], order: 1 };
+  const path = (...p: string[]) => new FieldPath(...p);
+  const has = (fields: unknown[], p: FieldPath) => fields.some((f) => f instanceof FieldPath && f.isEqual(p));
+
+  it('writes the whole map once when bills are still a list', () => {
+    const { data, fields } = itemsPatch('billsById', [rent, phone], null);
+    expect(fields).toEqual(['billsById']);
+    expect(Object.keys(data.billsById as object)).toEqual(['r', 'p']);
+  });
+  it('writes only the property that changed', () => {
+    const { data, fields } = itemsPatch('billsById', [{ ...rent, amount: 1550 }, phone], [rent, phone], ['paid']);
+    expect(fields).toHaveLength(1);
+    expect(has(fields, path('billsById', 'r', 'amount'))).toBe(true);
+    expect(data.billsById).toEqual({ r: { amount: 1550 } });
+  });
+  it('adds a paid date on its own, so marks from two devices both count', () => {
+    const { data } = itemsPatch('billsById', [{ ...rent, paid: ['2026-11-01', '2026-12-01'] }, phone], [rent, phone], ['paid']);
+    expect(eq((data.billsById as Record<string, Record<string, unknown>>).r.paid, arrayUnion('2026-12-01'))).toBe(true);
+  });
+  it('adds and removes bills at their own keys', () => {
+    const water = { id: 'w', name: 'Water', amount: 40, paid: [], order: 2 };
+    const { data, fields } = itemsPatch('billsById', [rent, water], [rent, phone]);
+    expect(has(fields, path('billsById', 'p'))).toBe(true);
+    expect(has(fields, path('billsById', 'w'))).toBe(true);
+    const map = data.billsById as Record<string, unknown>;
+    expect(eq(map.p, deleteField())).toBe(true);
+    expect(map.w).toEqual(water);
+  });
+  it('writes nothing when nothing changed, even dates in another order', () => {
+    const two = { ...rent, paid: ['2026-11-01', '2026-12-01'] };
+    expect(itemsPatch('billsById', [{ ...two, paid: ['2026-12-01', '2026-11-01'] }], [two], ['paid']).fields).toEqual([]);
   });
 });

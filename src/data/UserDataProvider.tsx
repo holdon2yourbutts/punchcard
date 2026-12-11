@@ -111,7 +111,8 @@ export function UserDataProvider({ uid, children }: { uid: string; children: Rea
       saveTax: (t) => saveTax(uid, t),
       saveScheduleSet: (s) => saveSchedules(uid, s),
       budget,
-      saveBudget: (b) => saveBudget(uid, b),
+      // Bills are diffed against the copy on screen, so only what this save changed is written.
+      saveBudget: (b) => saveBudget(uid, b, budget),
       payslips,
       savePayslip: (start, slip) => savePayslip(uid, start, slip),
       bank: shownBank,

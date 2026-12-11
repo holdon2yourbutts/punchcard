@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arrivalDate, billsDue, paycheckArrival, cashFlow, cashFlowMonth, EMPTY_BUDGET, monthAfter, monthIncome, monthPlan, incomeDue, monthlyAmount, nextOccurrence, occurrences, setPaid, type Bill, type Income, type Recurrence } from './budget';
+import { arrivalDate, billsDue, paycheckArrival, cashFlow, cashFlowMonth, EMPTY_BUDGET, monthAfter, monthIncome, monthPlan, incomeDue, monthlyAmount, nextOccurrence, occurrences, rebaseBills, setPaid, type Bill, type Income, type Recurrence } from './budget';
 
 const rec = (frequency: Recurrence['frequency'], start: string, end: string | null = null): Recurrence => ({ frequency, start, end });
 const dates = (r: Recurrence, from: string, to: string, early = false) => occurrences(r, from, to, early).map((o) => o.date);
@@ -193,5 +193,24 @@ describe('monthAfter', () => {
     expect(monthAfter('2027-01-15', -1)).toEqual([2026, 12]);
     expect(monthAfter('2026-12-15', 1)).toEqual([2027, 1]);
     expect(monthAfter('2026-03-15', -14)).toEqual([2025, 1]);
+  });
+});
+
+describe('saving the Bills page on top of newer changes', () => {
+  const bill = (id: string, amount: number, paid: string[] = []): Bill => ({ id, name: id, amount, recurrence: { frequency: 'monthly', start: '2026-01-01', end: null }, paid });
+  const same = (a: Bill, b: Bill) => a.name === b.name && a.amount === b.amount;
+  const base = [bill('rent', 1500), bill('phone', 80), bill('gym', 30)];
+
+  it('saves the bills edited on the page and keeps newer versions of the rest', () => {
+    const draft = [bill('rent', 1550), bill('phone', 80), bill('gym', 30)];
+    const current = [bill('rent', 1500, ['2026-12-01']), bill('phone', 95), bill('gym', 30)];
+    const out = rebaseBills(base, draft, current, same);
+    expect(out.map((b) => [b.id, b.amount])).toEqual([['rent', 1550], ['phone', 95], ['gym', 30]]);
+    expect(out[0].paid).toEqual(['2026-12-01']); // the paid mark made on Home meanwhile
+  });
+  it('removes what the page removed, and keeps bills added or removed elsewhere', () => {
+    const draft = [bill('rent', 1500), bill('phone', 80), bill('water', 40)]; // gym removed, water added here
+    const current = [bill('rent', 1500), bill('gym', 30), bill('netflix', 15)]; // phone removed, netflix added elsewhere
+    expect(rebaseBills(base, draft, current, same).map((b) => b.id)).toEqual(['rent', 'water', 'netflix']);
   });
 });

@@ -56,3 +56,60 @@ export function patchData(
   fields.push('updatedAt');
   return { data, fields };
 }
+
+const clean = (v: unknown) => JSON.parse(JSON.stringify(v));
+
+/** A list of items with ids, each given an `order` if it has none yet: after the highest so far, in list order. */
+export function withOrder<T extends { id: string; order?: number }>(items: T[]): T[] {
+  let top = Math.max(-1, ...items.map((x) => (typeof x.order === 'number' ? x.order : -1)));
+  return items.map((x) => (typeof x.order === 'number' ? x : { ...x, order: ++top }));
+}
+
+/**
+ * A list of items with ids, saved into a map field (`field`, keyed by id) one item and one property at a time:
+ * - added and removed items are written or deleted at their own key;
+ * - a changed item has only its changed properties written, and in `lists` (like a bill's paid dates) only the dates
+ *   added or removed, so two devices marking different due dates paid both count.
+ * Without `before` (the field isn't saved as a map yet) the whole map is written once.
+ */
+export function itemsPatch<T extends { id: string }>(
+  field: string,
+  after: T[],
+  before: T[] | null,
+  lists: readonly string[] = [],
+): { data: Record<string, unknown>; fields: (string | FieldPath)[] } {
+  if (!before) return { data: { [field]: Object.fromEntries(after.map((x) => [x.id, clean(x)])) }, fields: [field] };
+  const map: Record<string, unknown> = {};
+  const fields: (string | FieldPath)[] = [];
+  const old = new Map(before.map((x) => [x.id, x as Record<string, unknown>]));
+  const now = new Map(after.map((x) => [x.id, x as Record<string, unknown>]));
+  for (const id of old.keys()) {
+    if (now.has(id)) continue;
+    map[id] = deleteField();
+    fields.push(new FieldPath(field, id));
+  }
+  for (const [id, item] of now) {
+    const was = old.get(id);
+    if (!was) {
+      map[id] = clean(item);
+      fields.push(new FieldPath(field, id));
+      continue;
+    }
+    const props: Record<string, unknown> = {};
+    for (const k of changedKeys(was, item)) {
+      const v = item[k];
+      const prev = was[k];
+      if (lists.includes(k) && Array.isArray(v) && Array.isArray(prev)) {
+        const added = v.filter((x) => !prev.includes(x));
+        const removed = prev.filter((x) => !v.includes(x));
+        if (!added.length && !removed.length) continue; // same dates in another order
+        props[k] = added.length && removed.length ? clean(v) : added.length ? arrayUnion(...added) : arrayRemove(...removed);
+      } else {
+        props[k] = v === undefined ? deleteField() : clean(v);
+      }
+      fields.push(new FieldPath(field, id, k));
+    }
+    if (Object.keys(props).length) map[id] = props;
+  }
+  return fields.length ? { data: { [field]: map }, fields } : { data: {}, fields: [] };
+}

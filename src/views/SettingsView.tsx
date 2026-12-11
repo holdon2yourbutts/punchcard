@@ -4,6 +4,7 @@ import { trackWrite } from '../data/store';
 import { useUserData } from '../data/userData';
 import { fmtDate, money } from '../ui/format';
 import Fold from '../ui/Fold';
+import SaveBar from '../ui/SaveBar';
 
 /** Base rate history: a raise takes effect on its date, so past pay periods keep the rate they were paid at. */
 export default function SettingsView() {
@@ -57,12 +58,7 @@ export default function SettingsView() {
         <button className="ghost" onClick={addRaise} disabled={!raise.from || !(Number(raise.rate) > 0)}>Add</button>
       </div>
 
-      {invalid && <p className="warn">Every rate must be more than $0.</p>}
-      <div className="row-buttons">
-        <button onClick={save} disabled={!dirty || invalid}>Save</button>
-        {dirty && <button className="ghost" onClick={() => setDraft(rates)}>Undo changes</button>}
-      </div>
-      {message && !dirty && <p className="muted status">{message}</p>}
+      <SaveBar dirty={dirty} message={message} problem={invalid && 'Every rate must be more than $0, on a different date.'} onSave={save} onUndo={() => setDraft(rates)} />
       <p className="muted">Current rate: {money(rateOn(sorted, env.today))}/hr</p>
     </Fold>
   );
