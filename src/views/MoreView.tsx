@@ -1,5 +1,8 @@
 import { useAuth } from '../auth/useAuth';
 import { useUserData } from '../data/userData';
+import { upcomingDates } from '../engine/importantDates';
+import Fold from '../ui/Fold';
+import { fmtDate, money } from '../ui/format';
 import { href, type Route } from '../ui/route';
 
 const LINKS: { to: Route; label: string; sub: string }[] = [
@@ -9,6 +12,36 @@ const LINKS: { to: Route; label: string; sub: string }[] = [
   { to: { view: 'settings' }, label: 'Settings', sub: 'Personal info, pay rate, taxes, bank, important dates' },
 ];
 
+/** A partner's More: the shared money pages, the dates you plan around, and who shares with her. */
+const PARTNER_LINKS: { to: Route; label: string; sub: string }[] = [
+  { to: { view: 'flow' }, label: 'Cash flow', sub: 'Each month’s paychecks and bills, with the balance after each' },
+  { to: { view: 'bills' }, label: 'Bills & income', sub: 'What repeats, and which paycheck pays it' },
+  { to: { view: 'transactions' }, label: 'Transactions', sub: 'From the shared accounts, with categories' },
+  { to: { view: 'settings' }, label: 'Sharing', sub: 'Shared with you, read-only' },
+];
+
+/** Birthdays, anniversaries and holidays coming in the next year, read-only. */
+function UpcomingDates() {
+  const { budget, env } = useUserData();
+  const list = upcomingDates(budget.dates ?? [], env.today).slice(0, 8);
+  if (!list.length) return null;
+  return (
+    <Fold card title="Important dates" summary={`Next: ${list[0].date.name}, ${fmtDate(list[0].on)}`}>
+      <ul className="flowlist">
+        {list.map((u) => (
+          <li key={`${u.date.id}${u.on}`}>
+            <span className="flow-main">
+              <span className="flow-label">{u.date.name}</span>
+              <span className="muted small">{fmtDate(u.on)} · {u.daysAway === 0 ? 'today' : `in ${u.daysAway} day${u.daysAway === 1 ? '' : 's'}`}</span>
+            </span>
+            {u.date.amount ? <span className="flow-amount">{money(u.date.amount)}</span> : null}
+          </li>
+        ))}
+      </ul>
+    </Fold>
+  );
+}
+
 /** Everything that isn't a tab. */
 export default function MoreView() {
   const { user, signOut } = useAuth();
@@ -16,7 +49,7 @@ export default function MoreView() {
   return (
     <>
       <ul className="nav-list card">
-        {LINKS.map((l) => (readOnly && l.to.view === 'settings' ? { ...l, sub: 'Shared with you, read-only' } : l)).map((l) => (
+        {(readOnly ? PARTNER_LINKS : LINKS).map((l) => (
           <li key={l.label}>
             <a href={href(l.to)}>
               <span>
@@ -28,6 +61,7 @@ export default function MoreView() {
           </li>
         ))}
       </ul>
+      {readOnly && <UpcomingDates />}
       {user && (
         <section className="card account">
           {user.photoURL && <img src={user.photoURL} alt="" referrerPolicy="no-referrer" />}

@@ -3,7 +3,7 @@ import { href, parseRoute } from './route';
 
 describe('routes', () => {
   it('round-trips the new pages', () => {
-    for (const h of ['#/flow', '#/more', '#/settings', '#/settings/bank', '#/settings/dates', '#/pay/2026-12-01', '#/transactions/Dining%20out']) {
+    for (const h of ['#/flow', '#/more', '#/settings', '#/settings/bank', '#/settings/dates', '#/settings/sharing', '#/paychecks', '#/pay/2026-12-01', '#/transactions/Dining%20out']) {
       expect(href(parseRoute(h))).toBe(h);
     }
   });

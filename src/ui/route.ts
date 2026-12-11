@@ -14,6 +14,8 @@ export type Route =
   | { view: 'schedules' }
   | { view: 'year'; year?: number }
   | { view: 'flow' }
+  /** A partner's Paychecks tab (src/views/PaychecksView.tsx). */
+  | { view: 'paychecks' }
   | { view: 'more' }
   | { view: 'settings'; section?: SettingsSection };
 
@@ -46,6 +48,7 @@ export function parseRoute(hash: string): Route {
     case 'year': return { view: 'year', year: /^\d{4}$/.test(arg ?? '') ? Number(arg) : undefined };
     case 'settings': return { view: 'settings', section: SETTINGS_SECTIONS.find((x) => x === arg) };
     case 'flow': return { view: 'flow' };
+    case 'paychecks': return { view: 'paychecks' };
     case 'more': return { view: 'more' };
     case 'bills': return { view: 'bills' };
     case 'budget': return { view: 'budget' };

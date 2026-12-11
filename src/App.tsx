@@ -16,6 +16,7 @@ import CashFlowView from './views/CashFlowView';
 import MoreView from './views/MoreView';
 import TransactionsView from './views/TransactionsView';
 import BudgetView from './views/BudgetView';
+import PaychecksView from './views/PaychecksView';
 import ErrorBoundary from './ui/ErrorBoundary';
 import ClaudeSheet from './ui/ClaudeSheet';
 import TabIcon from './ui/TabIcon';
@@ -59,6 +60,19 @@ const WORK: { view: View; label: string }[] = [
   { view: 'schedules', label: 'Schedules' },
 ];
 const isWork = (v: View) => WORK.some((w) => w.view === v);
+
+/**
+ * A partner's tabs: the money, not the work log. Work pages (day logger, pay periods, year, schedules) open her
+ * Paychecks tab instead, and Paychecks is hers alone.
+ */
+const PARTNER_TABS: { view: View; label: string; icon: string }[] = [
+  { view: 'home', label: 'Home', icon: 'home' },
+  { view: 'budget', label: 'Money', icon: 'budget' },
+  { view: 'paychecks', label: 'Paychecks', icon: 'work' },
+  { view: 'more', label: 'More', icon: 'more' },
+];
+const forViewer = (r: Route, partner: boolean): Route =>
+  partner && isWork(r.view) ? { view: 'paychecks' } : !partner && r.view === 'paychecks' ? { view: 'pay' } : r;
 /** The last place visited on each page, so the Work switcher goes back to the day or period you were on. */
 const lastOfView = new Map<View, string>();
 
@@ -74,11 +88,13 @@ const TITLES: Record<View, string> = {
   year: 'Year',
   schedules: 'Schedules',
   settings: 'Settings',
+  paychecks: 'Paychecks',
 };
 
 /** The tab a page belongs to: pages that aren't tabs live under More. */
-const tabOf = (v: View): View => (isWork(v) ? 'pay' : TABS.some((t) => t.view === v) ? v : 'more');
-const titleOf = (r: Route) => (r.view === 'settings' && r.section ? SETTINGS_LABELS[r.section] : TITLES[r.view]);
+const tabOf = (v: View): View => (isWork(v) ? 'pay' : [...TABS, ...PARTNER_TABS].some((t) => t.view === v) ? v : 'more');
+const titleOf = (r: Route, partner = false) =>
+  partner && r.view === 'settings' ? 'Sharing' : partner && r.view === 'budget' ? 'Money' : r.view === 'settings' && r.section ? SETTINGS_LABELS[r.section] : TITLES[r.view];
 /** Where the header's back link goes, for pages a level down. */
 const parentOf = (r: Route): Route | null =>
   r.view === 'settings' && r.section ? { view: 'settings' } : tabOf(r.view) === 'more' && r.view !== 'more' ? { view: 'more' } : null;
@@ -98,6 +114,7 @@ function Screen({ route }: { route: Route }) {
     case 'more': return <MoreView />;
     case 'transactions': return <TransactionsView key={route.category ?? 'all'} category={route.category} />;
     case 'pay': return <PayView period={route.period} />;
+    case 'paychecks': return <PaychecksView />;
     default: return <HomeView />;
   }
 }
@@ -160,11 +177,11 @@ function WorkSwitcher({ route }: { route: Route }) {
 }
 
 /** Bottom tabs. A tab goes back to where you were in it; tapping the tab you're on goes to its top. */
-function TabBar({ route }: { route: Route }) {
+function TabBar({ route, partner }: { route: Route; partner: boolean }) {
   const active = tabOf(route.view);
   return (
     <nav className="tabbar" aria-label="Pages">
-      {TABS.map((t) => {
+      {(partner ? PARTNER_TABS : TABS).map((t) => {
         const root = href({ view: t.view } as Route);
         const on = t.view === active;
         return (
@@ -220,7 +237,7 @@ function useShare(email: string | null | undefined): Share | null | undefined {
 
 function Shell() {
   const { user } = useAuth();
-  const route = useRoute();
+  const asked = useRoute();
   const uid = user?.uid;
   const share = useShare(user === undefined ? undefined : user?.emailVerified ? user.email : null);
   // Tapping a notification while the app is open goes to its screen; each launch keeps this phone's push token fresh.
@@ -232,22 +249,24 @@ function Shell() {
   if (user === undefined) return <main className="center"><p className="muted">Loading…</p></main>;
   if (!user) return <SignIn />;
   if (share === undefined) return <main className="center"><p className="muted">Loading…</p></main>;
+  const partner = !!share;
+  const route = forViewer(asked, partner);
 
   const parent = parentOf(route);
   return (
     <main className="app">
       <header className="topbar">
-        {parent && <a className="back" href={href(parent)}>‹ {titleOf(parent)}</a>}
-        <h1 className="page-title">{titleOf(route)}</h1>
+        {parent && <a className="back" href={href(parent)}>‹ {titleOf(parent, partner)}</a>}
+        <h1 className="page-title">{titleOf(route, partner)}</h1>
       </header>
-      {isWork(route.view) && <WorkSwitcher route={route} />}
+      {!partner && isWork(route.view) && <WorkSwitcher route={route} />}
       {/* key: a different user gets fresh state with none of the previous user's data */}
       {share && <p className="shared-banner">Viewing {share.ownerEmail || 'shared'} finances · read-only</p>}
       <UserDataProvider key={`${user.uid}:${share?.owner ?? ''}`} uid={share?.owner ?? user.uid} selfUid={user.uid} readOnly={!!share}>
         <Pages route={route} />
         <ClaudeSheet />
       </UserDataProvider>
-      <TabBar route={route} />
+      <TabBar route={route} partner={partner} />
       <QuoteSplash />
     </main>
   );

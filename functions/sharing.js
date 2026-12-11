@@ -3,7 +3,9 @@
 //   shares/{email}                  { owner, ownerEmail, since } — who an email may view; written only here, read by
 //                                   that email's account (firestore.rules), which then opens the app read-only
 //   users/{uid}/config/sharing      { partnerEmail, accounts: { [id]: true }, hiddenTxns: { [id]: { account, amount,
-//                                   posted, pending } } } — written only here (shareSet, shareUpdate)
+//                                   posted, pending } }, hiddenVendors: [keyword] } — written only here (shareSet,
+//                                   shareUpdate). A vendor keyword hides every transaction with all its words, like a
+//                                   category rule (hasKeyword), now and future.
 //   users/{uid}/shared/bank         the bank snapshot with only shared accounts and without hidden transactions, plus
 //                                   the splits of what's left; the only bank data the partner can read
 //
@@ -11,6 +13,7 @@
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { requireUser } from './access.js';
+import { hasKeyword } from './lib/shared.js';
 
 const sharingRef = (db, uid) => db.doc(`users/${uid}/config/sharing`);
 const sharedRef = (db, uid) => db.doc(`users/${uid}/shared/bank`);
@@ -32,8 +35,11 @@ export function sharedView(raw, sharing, splits = {}) {
   if (!raw) return { none: true };
   const visible = new Set(Object.entries(sharing?.accounts ?? {}).filter(([, on]) => on === true).map(([id]) => id));
   const hidden = sharing?.hiddenTxns ?? {};
+  const vendors = Array.isArray(sharing?.hiddenVendors) ? sharing.hiddenVendors.filter((k) => typeof k === 'string' && k) : [];
   const accounts = (raw.accounts ?? []).filter((a) => visible.has(a.id));
-  const transactions = (raw.transactions ?? []).filter((t) => visible.has(t.account) && !isHidden(t, hidden));
+  const transactions = (raw.transactions ?? []).filter(
+    (t) => visible.has(t.account) && !isHidden(t, hidden) && !vendors.some((k) => hasKeyword(String(t.description ?? ''), k)),
+  );
   const ids = new Set(transactions.map((t) => t.id));
   return {
     syncedAt: raw.syncedAt ?? 0,
@@ -80,9 +86,14 @@ export const shareSet = onCall(async (req) => {
   return { ok: true };
 });
 
+/** A vendor keyword as category rules store it: lowercase words of letters and digits. */
+export const vendorKeyword = (v) =>
+  String(v ?? '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join(' ').slice(0, 60);
+
 /**
- * Change what's shared: `accounts` ({ id: true | false }), `hide` and `unhide` (transaction ids). Hidden transactions
- * are looked up in the bank snapshot, so a pending one stays hidden once it posts.
+ * Change what's shared: `accounts` ({ id: true | false }), `hide` and `unhide` (transaction ids), `hideVendors` and
+ * `unhideVendors` (keywords). Hidden transactions are looked up in the bank snapshot, so a pending one stays hidden
+ * once it posts.
  */
 export const shareUpdate = onCall(async (req) => {
   const uid = requireUser(req);
@@ -92,6 +103,9 @@ export const shareUpdate = onCall(async (req) => {
   const ids = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x).slice(0, 500) : []);
   const hide = ids(d.hide);
   const unhide = new Set(ids(d.unhide));
+  const keywords = (v) => (Array.isArray(v) ? v.map(vendorKeyword).filter(Boolean).slice(0, 50) : []);
+  const hideVendors = keywords(d.hideVendors);
+  const unhideVendors = new Set(keywords(d.unhideVendors));
   const raw = hide.length ? (await db.doc(`users/${uid}/bank/snapshot`).get()).data() : null;
   const byId = new Map((raw?.transactions ?? []).map((t) => [t.id, t]));
   await db.runTransaction(async (tx) => {
@@ -104,7 +118,8 @@ export const shareUpdate = onCall(async (req) => {
       if (t) hidden[id] = { account: t.account, amount: t.amount, posted: t.posted, pending: t.pending === true };
     }
     // Whole fields, so switched-off accounts and unhidden transactions really go.
-    tx.set(sharingRef(db, uid), { accounts: next, hiddenTxns: hidden }, { mergeFields: ['accounts', 'hiddenTxns'] });
+    const vendors = [...new Set([...(Array.isArray(cur.hiddenVendors) ? cur.hiddenVendors : []), ...hideVendors])].filter((k) => !unhideVendors.has(k)).slice(0, 200);
+    tx.set(sharingRef(db, uid), { accounts: next, hiddenTxns: hidden, hiddenVendors: vendors }, { mergeFields: ['accounts', 'hiddenTxns', 'hiddenVendors'] });
   });
   await refreshShared(db, uid);
   return { ok: true };

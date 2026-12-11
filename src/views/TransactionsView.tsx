@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { assignCategory, categoryList, categoryOf, keywordChoices, nearestDue, NOT_SPENDING, suggestedWords, withKeyword, type BankTxn, type BillLink, type CategorySource } from '../engine/bank';
+import { assignCategory, categoryList, categoryOf, hasKeyword, keywordChoices, nearestDue, NOT_SPENDING, suggestedWords, withKeyword, type BankTxn, type BillLink, type CategorySource } from '../engine/bank';
 import { useUserData } from '../data/userData';
 import { settled } from '../data/store';
 import { fmtDate, money } from '../ui/format';
@@ -10,7 +10,7 @@ import ReceiptScan from '../ui/ReceiptScan';
 import SplitEditor from '../ui/SplitEditor';
 import { isOffBank, offBankEntries, resolveSplits, type Split } from '../engine/splits';
 import ReceiptsList from '../ui/ReceiptsList';
-import { hiddenFromPartner, updateSharing } from '../data/sharing';
+import { hiddenFromPartner, updateSharing, vendorsHiding } from '../data/sharing';
 
 const ALL = '';
 const NEW = '__new__';
@@ -32,6 +32,8 @@ export default function TransactionsView({ category }: { category?: string }) {
   /** Sharing with a partner: transactions can be hidden from her (only in accounts she can see). */
   const partner = sharing?.partnerEmail ?? null;
   const isHiddenTxn = (t: BankTxn) => !!sharing && hiddenFromPartner(t, sharing.hiddenTxns);
+  /** Hidden because of its vendor (Hide Vendor), rather than one by one. */
+  const vendorHidden = (t: BankTxn) => !!sharing && vendorsHiding(t, sharing.hiddenVendors).length > 0;
   const [sharingBusy, setSharingBusy] = useState(false);
   /** The charge being split by hand. */
   const [splitting, setSplitting] = useState<string | null>(null);
@@ -111,6 +113,27 @@ export default function TransactionsView({ category }: { category?: string }) {
     } catch (e) {
       console.error(e);
       setError("Couldn't save. Check your connection and try again.");
+    }
+  };
+
+  /** The vendor the picked words name ("Also every transaction with:"), for Hide Vendor. */
+  const vendor = wordOptions.filter((w) => words.includes(w)).join(' ');
+
+  /** Hide every transaction from these vendors (keywords), now and future, or show them again. */
+  const hideVendor = async (keywords: string[], hide: boolean) => {
+    setSharingBusy(true);
+    setError('');
+    try {
+      await updateSharing(hide ? { hideVendors: keywords } : { unhideVendors: keywords });
+      const n = bank.transactions.filter((t) => keywords.some((k) => hasKeyword(t.description, k))).length;
+      const names = keywords.map((k) => `"${k}"`).join(', ');
+      setMessage(hide ? `Every ${names} transaction is hidden from ${partner}, now and future (${n} right now).` : `${names} transactions are visible to ${partner} again.`);
+      setSelected(new Set());
+      setPick('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSharingBusy(false);
     }
   };
 
@@ -270,7 +293,7 @@ export default function TransactionsView({ category }: { category?: string }) {
             </summary>
             <ul className="txnlist">
               {d.items.map(({ t, category: c, source, keyword: k, link, split }) => (
-                <TxnRow key={t.id} t={t} split={split} category={c} source={source} keyword={k} bill={link ? `${billName.get(link.bill) ?? 'Removed bill'} · due ${fmtDate(link.due)}` : undefined} account={accountName.get(t.account) ?? ''} checked={selected.has(t.id)} similar={tinted.has(t.id)} onToggle={() => toggle(t.id)} readOnly={readOnly} hidden={partner ? isHiddenTxn(t) : false} />
+                <TxnRow key={t.id} t={t} split={split} category={c} source={source} keyword={k} bill={link ? `${billName.get(link.bill) ?? 'Removed bill'} · due ${fmtDate(link.due)}` : undefined} account={accountName.get(t.account) ?? ''} checked={selected.has(t.id)} similar={tinted.has(t.id)} onToggle={() => toggle(t.id)} readOnly={readOnly} hidden={partner ? (vendorHidden(t) ? 'vendor' : isHiddenTxn(t) ? 'one' : false) : false} />
               ))}
             </ul>
           </details>
@@ -336,10 +359,18 @@ export default function TransactionsView({ category }: { category?: string }) {
               <button onClick={apply} disabled={!pick}>Apply</button>
               {partner && (() => {
                 const anyHidden = chosen.some(isHiddenTxn);
+                const covering = [...new Set(chosen.flatMap((t) => vendorsHiding(t, sharing!.hiddenVendors)))];
                 return (
-                  <button className="ghost" disabled={sharingBusy} onClick={() => hideFromPartner(chosen, !anyHidden)}>
-                    {`${anyHidden ? 'Unhide' : 'Hide'} Transaction${chosen.length === 1 ? '' : 's'}`}
-                  </button>
+                  <>
+                    <button className="ghost" disabled={sharingBusy} onClick={() => hideFromPartner(chosen, !anyHidden)}>
+                      {`${anyHidden ? 'Unhide' : 'Hide'} Transaction${chosen.length === 1 ? '' : 's'}`}
+                    </button>
+                    {covering.length > 0 ? (
+                      <button className="ghost" disabled={sharingBusy} onClick={() => hideVendor(covering, false)}>Unhide Vendor</button>
+                    ) : (
+                      vendor && <button className="ghost" disabled={sharingBusy} onClick={() => hideVendor([vendor], true)} title={`Every transaction with "${vendor}", now and future`}>Hide Vendor</button>
+                    )}
+                  </>
                 );
               })()}
               <button className="ghost" onClick={() => setSelected(new Set())}>Cancel</button>
@@ -354,8 +385,8 @@ export default function TransactionsView({ category }: { category?: string }) {
 function TxnRow({ t, split, category, source, keyword, bill, account, checked, similar, onToggle, readOnly = false, hidden = false }: {
   /** A partner's view: nothing to select. */
   readOnly?: boolean;
-  /** Hidden from the partner (shown only to the owner). */
-  hidden?: boolean;
+  /** Hidden from the partner (shown only to the owner): by itself, or with every transaction from its vendor. */
+  hidden?: false | 'one' | 'vendor';
   keyword?: string;
   split?: Split;
   /** Will change along with the selection. */
@@ -380,7 +411,7 @@ function TxnRow({ t, split, category, source, keyword, bill, account, checked, s
             {!bill && !split && (source === 'guess' ? ' (guess)' : source === 'keyword' ? ` ("${keyword}")` : '')}
             {account && ` · ${account}`}
             {t.pending && ' · pending'}
-            {hidden && <span className="badge"> · Hidden</span>}
+            {hidden && <span className="badge"> · Hidden{hidden === 'vendor' ? ' (vendor)' : ''}</span>}
           </span>
         </span>
         <span className={`flow-amount${t.amount > 0 ? ' up' : ''}`}>{t.amount > 0 ? '+' : '−'}{money(Math.abs(t.amount))}</span>

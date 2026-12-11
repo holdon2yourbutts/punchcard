@@ -41,7 +41,8 @@ Anyone can sign in with Google, so the functions only serve the accounts in **`A
 
 ## Sharing with a partner (`functions/sharing.js`, `src/data/sharing.ts`)
 **Settings → Sharing**: enter your partner's Google account. When she signs in with it, her app shows your finances read-only (a "Viewing … · read-only" banner; edit controls hidden or greyed out). `firestore.rules` enforces it: she can read your profile, schedules, bills and income, bank settings, days and cash receipts, and nothing else of yours; she can't write any of it.
-- **Bank accounts** start hidden; switch each on under Accounts she sees. **Single transactions** are hidden from Transactions (select, then Hide Transaction); a hidden pending charge stays hidden once it posts.
+- **Bank accounts** start hidden; switch each on under Accounts she sees. **Single transactions** are hidden from Transactions (select, then Hide Transaction); a hidden pending charge stays hidden once it posts. **Hide Vendor** hides every transaction with the picked words, now and future, like a category rule.
+- **Her app is simpler**: Home, Money, Paychecks (next paychecks, the year so far, upcoming shifts) and More (cash flow, bills, transactions, important dates). No Work tab: the day logger, pay periods and schedules open Paychecks instead.
 - She never reads your bank snapshot: a Cloud Function keeps `users/{uid}/shared/bank` with only the shared accounts and none of the hidden transactions (and their receipt splits), rebuilt on every bank refresh and every sharing change.
 - **Ask Claude** is her own: her chats live under her account (neither of you can read the other's), she has her own daily limit, and Claude sees only what's shared with her. She doesn't need to be in `ALLOWED_EMAILS`; the bank and the other Claude features stay yours alone.
 - Stop sharing removes her access at once.

@@ -42,3 +42,15 @@ describe('isHidden', () => {
     expect(isHidden(t('w', 'joint', -42.5, 101 * DAY), { w2: { ...pendingHold.p1, pending: false } })).toBe(false); // posted ones match by id only
   });
 });
+
+describe('hidden vendors', () => {
+  const store = { ...raw, transactions: [...raw.transactions, { ...t('e', 'joint', -60, 103 * DAY), description: 'TARGET T-1234 SACRAMENTO' }, { ...t('f', 'joint', -15, 104 * DAY), description: 'TARGET.COM' }] };
+  it('hides every transaction with the vendor words, like a category rule', () => {
+    const v = sharedView(store, { accounts: { joint: true }, hiddenVendors: ['target'] });
+    expect(v.transactions.map((x) => x.id)).toEqual(['a', 'b', 'd']);
+  });
+  it('cleans keywords the way rules store them', async () => {
+    const { vendorKeyword } = await import('./sharing.js');
+    expect(vendorKeyword('  Target  T-1234 ')).toBe('target t 1234');
+  });
+});

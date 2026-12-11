@@ -7,6 +7,7 @@ import type { Splits } from '../engine/splits';
 import { db, functions } from '../firebase';
 import { bankFromDoc, isMap, splitFrom, str } from './parse';
 import { localToday } from '../engine/dates';
+import { hasKeyword } from '../engine/bank';
 
 export interface Share {
   /** The uid whose finances this account may view. */
@@ -54,9 +55,11 @@ export interface SharingSettings {
   accounts: Record<string, boolean>;
   /** Transactions hidden from her, by id. */
   hiddenTxns: Record<string, HiddenTxn>;
+  /** Vendor keywords: every transaction with all of a keyword's words is hidden from her, now and future. */
+  hiddenVendors: string[];
 }
 
-export const NO_SHARING: SharingSettings = { partnerEmail: null, accounts: {}, hiddenTxns: {} };
+export const NO_SHARING: SharingSettings = { partnerEmail: null, accounts: {}, hiddenTxns: {}, hiddenVendors: [] };
 
 export function watchSharing(uid: string, onData: (s: SharingSettings) => void, onError: (e: Error) => void) {
   return onSnapshot(
@@ -67,6 +70,7 @@ export function watchSharing(uid: string, onData: (s: SharingSettings) => void, 
         partnerEmail: str(d?.partnerEmail) || null,
         accounts: Object.fromEntries(Object.entries((isMap(d?.accounts) ? d.accounts : {}) as Record<string, unknown>).filter((e): e is [string, boolean] => typeof e[1] === 'boolean')),
         hiddenTxns: isMap(d?.hiddenTxns) ? (d.hiddenTxns as Record<string, HiddenTxn>) : {},
+        hiddenVendors: Array.isArray(d?.hiddenVendors) ? d.hiddenVendors.filter((k: unknown): k is string => typeof k === 'string' && !!k) : [],
       });
     },
     onError,
@@ -86,7 +90,11 @@ const call = async (name: string, data: unknown) => {
 export const setPartner = (email: string | null) => call('shareSet', { email });
 
 /** Switch accounts on or off for her, and hide or unhide transactions. */
-export const updateSharing = (change: { accounts?: Record<string, boolean>; hide?: string[]; unhide?: string[] }) => call('shareUpdate', change);
+export const updateSharing = (change: { accounts?: Record<string, boolean>; hide?: string[]; unhide?: string[]; hideVendors?: string[]; unhideVendors?: string[] }) =>
+  call('shareUpdate', change);
+
+/** The hidden vendors that cover a transaction (functions/sharing.js hides it from the partner when any does). */
+export const vendorsHiding = (t: { description: string }, vendors: string[]) => vendors.filter((k) => hasKeyword(t.description, k));
 
 /**
  * Whether the owner hid a transaction from the partner (the same test as functions/sharing.js isHidden): by id, or

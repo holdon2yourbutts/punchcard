@@ -48,6 +48,8 @@ export default function SharingView() {
     void run(() => setPartner(null), 'Sharing stopped.');
   };
   const setAccount = (id: string, on: boolean) => run(() => updateSharing({ accounts: { [id]: on } }), on ? 'She can see that account now.' : 'That account is hidden from her now.');
+  const vendors = sharing?.hiddenVendors ?? [];
+  const showVendor = (k: string) => run(() => updateSharing({ unhideVendors: [k] }), `"${k}" transactions are visible to her again.`);
   const unhideAll = () => run(() => updateSharing({ unhide: Object.keys(sharing?.hiddenTxns ?? {}) }), 'Every hidden transaction is visible to her again.');
 
   return (
@@ -105,6 +107,21 @@ export default function SharingView() {
               : 'To hide single transactions, select them in Transactions and tap Hide Transaction. '}
             {hiddenCount > 0 && <button type="button" className="code-link" onClick={unhideAll} disabled={busy}>Show them all again</button>}
           </p>
+          {vendors.length > 0 ? (
+            <>
+              <p className="muted small">Vendors hidden from her: every transaction with these words, now and future.</p>
+              <ul className="flowlist">
+                {vendors.map((k) => (
+                  <li key={k}>
+                    <span className="flow-main"><span className="flow-label">"{k}"</span></span>
+                    <button type="button" className="ghost" onClick={() => showVendor(k)} disabled={busy}>Show again</button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="muted small">To hide a vendor (every charge from it, now and future), select one of its transactions and tap Hide Vendor.</p>
+          )}
         </Fold>
       )}
       {message && <p className="status saved">✓ {message}</p>}
