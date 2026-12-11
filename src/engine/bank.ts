@@ -430,6 +430,8 @@ const POST_EARLY = 3;
 const GENERIC_WORDS = new Set(
   'pos debit credit card purchase pending ach payment visa mastercard recurring online the inc llc ltd corp com www sq tst pp paypal withdrawal deposit transfer check checkcard dbt crd pur auth authorization memo trans transaction store'.split(' '),
 );
+/** An order or reference number in a description: 6 or more letters and digits, mixed. */
+const REFERENCE = /\b(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{6,}\b/i;
 /** Merchant words: generic ones and short ones (state codes, store numbers) left out. */
 const merchantWords = (d: string) => descWords(d).filter((w) => w.length > 2 && !GENERIC_WORDS.has(w));
 /**
@@ -453,14 +455,15 @@ const changedAmount = (pending: number, posted: number) => {
  *   a tip or a hold changed the amount, sharing a merchant word. Each posted charge stands in for one pending one.
  */
 export function dedupeTxns(txns: BankTxn[], accounts: BankAccount[]): BankTxn[] {
-  // The same account linked twice: map each copy to the first one listed.
-  const firstOf = new Map<string, string>();
+  // The same account linked twice: map each copy to the first one listed. A copy has the same name, and the same
+  // institution or (when two connections name the bank differently) the same balance.
   const canonical = new Map<string, string>();
-  for (const a of accounts) {
-    const k = `${a.institution.toLowerCase()}|${a.name.toLowerCase()}`;
-    if (!firstOf.has(k)) firstOf.set(k, a.id);
-    canonical.set(a.id, firstOf.get(k)!);
-  }
+  accounts.forEach((a, i) => {
+    const first = accounts
+      .slice(0, i)
+      .find((b) => b.name.toLowerCase() === a.name.toLowerCase() && (b.institution.toLowerCase() === a.institution.toLowerCase() || Math.abs(b.balance - a.balance) < 0.005));
+    canonical.set(a.id, first ? (canonical.get(first.id) ?? first.id) : a.id);
+  });
   const home = (t: BankTxn) => canonical.get(t.account) ?? t.account;
 
   // Same id in the same account.
@@ -485,6 +488,18 @@ export function dedupeTxns(txns: BankTxn[], accounts: BankAccount[]): BankTxn[] 
       have.set(k, n - 1);
       return false;
     }
+    return true;
+  });
+
+  // One charge sent twice under different ids: the same day, amount and description in one account, where the
+  // description carries an order or reference number (letters and digits mixed, like A17KR2QJ3), so it can't be two
+  // real charges. Two $5 coffees with no reference number both stay.
+  const seenRef = new Set<string>();
+  out = out.filter((t) => {
+    if (!REFERENCE.test(t.description)) return true;
+    const k = `${home(t)}|${t.date}|${t.amount}|${t.pending ? 'p' : ''}|${t.description.toLowerCase()}`;
+    if (seenRef.has(k)) return false;
+    seenRef.add(k);
     return true;
   });
 

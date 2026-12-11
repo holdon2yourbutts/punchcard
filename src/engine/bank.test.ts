@@ -288,6 +288,21 @@ describe('dedupeTxns', () => {
     expect(dedupeTxns(txns, [acct('chk')])).toHaveLength(2);
   });
 
+  it('drops one charge sent twice under new ids when it carries a reference number', () => {
+    const d1 = 'POS Debit - Visa Check Card 8752 - AUDIBLE A17KR2QJ3 AMZN COM BI POS TRANSACTION';
+    const d2 = 'POS Debit - Visa Check Card 8752 - AUDIBLE 1471R5V43 AMZN COM BI POS TRANSACTION';
+    const txns = [tx('2026-12-01', -14.95, d1), tx('2026-12-01', -14.95, d2), tx('2026-12-01', -14.95, d1), tx('2026-12-01', -14.95, d2)];
+    expect(dedupeTxns(txns, [acct('chk')]).map((t) => t.description)).toEqual([d1, d2]);
+  });
+
+  it('drops an account linked twice under different bank names when the balance matches', () => {
+    const a1 = { ...acct('a1', 'Active Duty Checking - 7351', 'Navy Federal'), balance: 512.4 };
+    const a2 = { ...acct('a2', 'Active Duty Checking - 7351', 'Navy Federal Credit Union'), balance: 512.4 };
+    const other = { ...acct('a3', 'Active Duty Checking - 7351', 'Other Bank'), balance: 90 };
+    const txns = [tx('2026-12-01', -9, 'COFFEE', { account: 'a1' }), tx('2026-12-01', -9, 'COFFEE', { account: 'a2' }), tx('2026-12-01', -9, 'COFFEE', { account: 'a3' })];
+    expect(dedupeTxns(txns, [a1, a2, other]).map((t) => t.account)).toEqual(['a1', 'a3']);
+  });
+
   it('drops the same id repeated in an account', () => {
     const a = tx('2026-12-07', -20, 'TARGET');
     expect(dedupeTxns([a, { ...a }], [acct('chk')])).toHaveLength(1);
