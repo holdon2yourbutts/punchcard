@@ -1,11 +1,12 @@
 import { paycheckArrival, type FlowRow } from '../engine/budget';
 import { addDays, parseDate } from '../engine/dates';
 import { nextPaycheckPeriod } from '../engine/payPeriod';
-import { paycheckTaxes, takeHomeSettings } from '../engine/taxes';
+import { deductionsToReview, paycheckTaxes, takeHomeSettings } from '../engine/taxes';
 import { useMoney } from '../data/useMoney';
 import { useMonthFlow } from '../data/useMonthFlow';
 import { usePaychecks } from '../data/usePaychecks';
 import { useUserData } from '../data/userData';
+import BillMarks from '../ui/BillMarks';
 import { fmtDate, money } from '../ui/format';
 import { href } from '../ui/route';
 import { rememberQuoteThemes } from '../ui/quoteStore';
@@ -40,7 +41,7 @@ export default function HomeView() {
   const { paychecks } = usePaychecks(period.start, 1);
   const check = paychecks?.[0];
   const t = takeHomeSettings(tax);
-  const checkAmount = check ? (t ? paycheckTaxes(check.summary.gross, t, { year: parseDate(check.payDate)[0] }).net : check.summary.gross) : null;
+  const checkAmount = check ? (t ? paycheckTaxes(check.summary.gross, t, { year: parseDate(check.payDate)[0], date: check.payDate }).net : check.summary.gross) : null;
   const lands = check ? paycheckArrival(check.period, budget.paycheckDayEarly) : null;
 
   const thisMonth = useMonthFlow(mp, 0);
@@ -58,20 +59,30 @@ export default function HomeView() {
   const overdue = thisMonth.rows.filter((r) => r.bill && r.date < today && !thisMonth.isPaid(r));
   const over = status?.rows.filter((r) => r.left !== null && r.left < 0) ?? [];
   const priceUp = repeating.some((r) => r.change && r.change.to > r.change.from);
-  const headsUp = billsShort || overdue.length > 0 || over.length > 0 || repeating.length > 0 || (balance && balance.low.balance < 0);
+  const toReview = t ? deductionsToReview(t.deductions, today) : [];
+  const headsUp = toReview.length > 0 || billsShort || overdue.length > 0 || over.length > 0 || repeating.length > 0 || (balance && balance.low.balance < 0);
 
   return (
     <>
       <div className="tiles">
         {safe ? (
           <a className="tile" href={href({ view: 'budget' })}>
-            <span className="tile-label">Safe to spend</span>
-            <strong className={safe.amount < 0 ? 'down' : ''}>{money(safe.amount)}</strong>
-            <span className="tile-sub">≈ {money(safe.perDay)}/day to {fmtDate(safe.payday)}</span>
+            <span className="tile-label">Free until payday</span>
+            {safe.amount < 0 ? (
+              <>
+                <strong className="down">{money(safe.amount)}</strong>
+                <span className="tile-sub">Short before {fmtDate(safe.payday)}</span>
+              </>
+            ) : (
+              <>
+                <strong>≈ {money(safe.perDay)}<span className="tile-unit">/day</span></strong>
+                <span className="tile-sub">{money(safe.amount)} for extras to {fmtDate(safe.payday)}</span>
+              </>
+            )}
           </a>
         ) : (
           <a className="tile" href={href({ view: 'settings', section: 'bank' })}>
-            <span className="tile-label">Safe to spend</span>
+            <span className="tile-label">Free until payday</span>
             <strong className="muted">–</strong>
             <span className="tile-sub">{bankOn ? 'Set your Everyday account' : 'Connect your bank'}</span>
           </a>
@@ -100,6 +111,12 @@ export default function HomeView() {
         <section className="card heads-up">
           <h2>Heads up</h2>
           <ul>
+            {toReview.length > 0 && (
+              <li className="down">
+                {toReview.map((d) => d.name).join(', ')} {toReview.length === 1 ? 'is' : 'are'} past {toReview.length === 1 ? 'its' : 'their'} good-through date, so take-home may be off. Check a recent payslip.{' '}
+                <a href={href({ view: 'settings', section: 'taxes' })}>Update deductions</a>
+              </li>
+            )}
             {billsShort && (
               <li className="down">
                 Bills account is {money(coverage!.short)} short for what's due before {fmtDate(coverage!.until)}. Move it in now. <a href={href({ view: 'budget' })}>Payday moves</a>
@@ -108,11 +125,18 @@ export default function HomeView() {
             {balance && balance.low.balance < 0 && (
               <li className="down">{checking?.name ?? 'Checking'} goes to {money(balance.low.balance)} on {fmtDate(balance.low.date)}. <a href={href({ view: 'flow' })}>See the month</a></li>
             )}
-            {overdue.length > 0 && (
-              <li className="down">
-                Overdue: {overdue.map((r) => r.label).join(', ')}. <a href={href({ view: 'flow' })}>Mark paid</a>
+            {overdue.map((r) => (
+              <li key={r.key} className="down">
+                {thisMonth.missed(r) ? (
+                  <>{r.label} ({money(r.amount)}, due {fmtDate(r.date)}) is on autopay, but no charge for it has shown up at the bank. Did it go through?</>
+                ) : r.bill!.unpaid ? (
+                  <>{r.label} ({money(r.amount)}, due {fmtDate(r.date)}) isn&rsquo;t paid yet. It&rsquo;s still counted as owed.</>
+                ) : (
+                  <>{r.label} ({money(r.amount)}) was due {fmtDate(r.date)} and isn&rsquo;t marked paid.</>
+                )}{' '}
+                <BillMarks b={r.bill!} missed={thisMonth.missed(r)} overdue />
               </li>
-            )}
+            ))}
             {over.length > 0 && (
               <li>
                 Over budget: {over.map((r) => r.category).join(', ')}. <a href={href({ view: 'budget' })}>Budget</a>

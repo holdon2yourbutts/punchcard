@@ -18,7 +18,7 @@ const n = (v: string) => (v === '' ? 0 : Number(v));
 const rec = (r: Recurrence) => ({ frequency: r.frequency, start: r.start, end: r.end ?? null, monthDay: r.monthDay ?? null });
 const shape = (b: Budget) =>
   JSON.stringify({
-    bills: b.bills.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), added: x.added ?? null, autopay: !!x.autopay, from: x.from ?? null, account: x.account ?? null })),
+    bills: b.bills.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), added: x.added ?? null, autopay: !!x.autopay, from: x.from ?? null, account: x.account ?? null, paidOff: x.paidOff ?? null })),
     incomes: b.incomes.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), earlyOnHolidays: x.earlyOnHolidays, dayEarly: !!x.dayEarly })),
     setAsides: (b.setAsides ?? []).map((x) => ({ id: x.id, name: x.name, amount: x.amount, account: x.account ?? null })),
   });
@@ -111,9 +111,9 @@ export default function BillsView() {
   const blank = (): Recurrence => ({ frequency: 'monthly', start: today, end: null });
 
   const save = async () => {
-    // Keep paid marks ticked on Home since this page opened.
+    // Keep paid and not-paid marks made on Home or Cash flow since this page opened.
     // The paycheck deposit option lives in Settings: keep whatever is saved there.
-    const next: Budget = { ...draft, paycheckDayEarly: budget.paycheckDayEarly, bills: draft.bills.map((b) => ({ ...b, paid: budget.bills.find((x) => x.id === b.id)?.paid ?? b.paid })) };
+    const next: Budget = { ...draft, paycheckDayEarly: budget.paycheckDayEarly, bills: draft.bills.map((b) => { const saved = budget.bills.find((x) => x.id === b.id); return { ...b, paid: saved?.paid ?? b.paid, unpaid: saved?.unpaid ?? b.unpaid }; }) };
     setSaving(true);
     setMessage('');
     try {
@@ -148,12 +148,16 @@ export default function BillsView() {
     setDraft({ ...draft, incomes: [...draft.incomes, { id, name: '', amount: 0, recurrence: blank(), earlyOnHolidays: true, dayEarly: false }] });
   };
   const plural = (k: number, word: string) => `${k} ${word}${k === 1 ? '' : 's'}`;
+  // Paid-off bills stay saved (for history and Ask Claude) but leave the list and the monthly costs.
+  const running = draft.bills.filter((b) => !b.paidOff);
+  const paidOff = draft.bills.filter((b) => b.paidOff).sort((a, b) => b.paidOff!.localeCompare(a.paidOff!));
+  const markPaidOff = (b: Bill) => setBill(b.id, { paidOff: today, recurrence: { ...b.recurrence, end: today } });
 
   return (
     <>
-      <Fold card title="Bills" summary={`${plural(draft.bills.length, 'bill')} · ≈ ${money(perMonth(draft.bills))} a month`}>
-        <p className="muted small">≈ {money(perMonth(draft.bills))} a month. Tick bills off as paid on Home.</p>
-        {draft.bills.map((b) => (
+      <Fold card title="Bills" summary={`${plural(running.length, 'bill')} · ≈ ${money(perMonth(running))} a month`}>
+        <p className="muted small">≈ {money(perMonth(running))} a month. Tick bills off as paid on Home.</p>
+        {running.map((b) => (
           <Fold key={b.id} title={b.name || 'New bill'} summary={`${itemSummary(b.amount, b.recurrence)}${b.autopay ? ' · autopay' : ''}`} open={fresh.includes(b.id)}>
             <div className="row item-fields">
               <RecurrenceFields name={b.name} amount={b.amount} recurrence={b.recurrence} firstLabel="First due" onChange={(p) => setBill(b.id, p)} />
@@ -185,11 +189,34 @@ export default function BillsView() {
             {bank && !bank.revoked && <Actuals bill={b} onUse={(amount) => setBill(b.id, { amount })} />}
             <div className="item-foot">
               <span className="muted small">{nextLabel(b.recurrence)}</span>
-              <button className="ghost" onClick={() => setDraft({ ...draft, bills: draft.bills.filter((x) => x.id !== b.id) })}>Remove</button>
+              <span className="row-buttons">
+                <button className="ghost" onClick={() => markPaidOff(b)} title="No more payments: it leaves your monthly costs but stays in your history">Paid off</button>
+                <button className="ghost" onClick={() => setDraft({ ...draft, bills: draft.bills.filter((x) => x.id !== b.id) })}>Remove</button>
+              </span>
             </div>
           </Fold>
         ))}
         <button className="ghost" onClick={addBill}>+ Add bill</button>
+        {paidOff.length > 0 && (
+          <Fold title="Paid off" summary={`${plural(paidOff.length, 'bill')} · ≈ ${money(perMonth(paidOff))} a month freed up`}>
+            <p className="muted small">No longer in your monthly costs. The date is the last payment; nothing comes due after it.</p>
+            {paidOff.map((b) => (
+              <div className="row item-fields" key={b.id}>
+                <span className="paid-off-name">
+                  {b.name || 'Unnamed bill'}
+                  <span className="muted small"> · {money(b.amount)} {often(b.recurrence).toLowerCase()}</span>
+                </span>
+                <label>
+                  Paid off
+                  <input type="date" value={b.paidOff} min={b.recurrence.start}
+                    onChange={(e) => e.target.value && setBill(b.id, { paidOff: e.target.value, recurrence: { ...b.recurrence, end: e.target.value } })} />
+                </label>
+                <button className="ghost" onClick={() => setBill(b.id, { paidOff: undefined, recurrence: { ...b.recurrence, end: null } })}>Undo</button>
+                <button className="ghost" aria-label={`Remove ${b.name || 'bill'}`} onClick={() => setDraft({ ...draft, bills: draft.bills.filter((x) => x.id !== b.id) })}>✕</button>
+              </div>
+            ))}
+          </Fold>
+        )}
       </Fold>
 
       <Fold card title="Other income" summary={`${plural(draft.incomes.length, 'income')} · ≈ ${money(perMonth(draft.incomes))} a month`}>

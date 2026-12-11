@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { connectBank, disconnectBank, syncBank } from '../data/bankApi';
-import { ACCOUNT_ROLES, accountRoles, roleLabel, type AccountRole } from '../engine/accounts';
+import { ACCOUNT_ROLES, accountRoles, roleLabel, STATEMENT_DAYS, type AccountRole, type CardPlan } from '../engine/accounts';
 import { useUserData } from '../data/userData';
 import { money } from '../ui/format';
 import Fold from '../ui/Fold';
@@ -71,6 +71,15 @@ export default function BankSettingsView() {
       ? 'Needs reconnecting'
       : `${bank.accounts.length} account${bank.accounts.length === 1 ? '' : 's'}${counts.length ? ` · ${counts.join(', ')}` : ''}`;
   const hasEveryday = [...roles.values()].includes('everyday');
+  const cardAccounts = (bank?.accounts ?? []).filter((a) => roles.get(a.id) === 'card');
+  const plans = bankPrefs.cardPlans ?? {};
+  const setPlan = (id: string, patch: Partial<CardPlan>) => {
+    setError('');
+    const next = { ...plans[id], ...patch };
+    // Firestore rejects undefined: leave unset fields out.
+    const clean = Object.fromEntries(Object.entries(next).filter((e) => e[1] !== undefined)) as CardPlan;
+    saveBankPrefs({ ...bankPrefs, cardPlans: { ...plans, [id]: clean } }).catch(() => setError("Couldn't save. Check your connection and try again."));
+  };
 
   return (
     <Fold card title="Bank connection" summary={summary}>
@@ -136,7 +145,54 @@ export default function BankSettingsView() {
               ))}
             </tbody>
           </table>
-          {!hasEveryday && bank.accounts.length > 0 && <p className="muted small">Set your Everyday account (where paychecks land) to see what's safe to spend.</p>}
+          {!hasEveryday && bank.accounts.length > 0 && <p className="muted small">Set your Everyday account (where paychecks land) to see what's free until payday.</p>}
+          {cardAccounts.length > 0 && (
+            <div className="card-plans">
+              <h3>Credit card payments</h3>
+              <p className="muted small">
+                Only a payment due before your next paycheck comes off Free until payday. The bank doesn't share statements, so the statement balance is
+                estimated: what you owe now, less purchases since the statement closed (about {STATEMENT_DAYS} days before the due date).
+              </p>
+              {cardAccounts.map((a) => {
+                const p = plans[a.id] ?? {};
+                return (
+                  <div className="card-plan" key={a.id}>
+                    <strong>{a.name}</strong>
+                    <label>
+                      Payment due
+                      <select value={p.dueDay ?? ''} onChange={(e) => setPlan(a.id, { dueDay: e.target.value ? Number(e.target.value) : undefined })}>
+                        <option value="">Not set (whole balance counts now)</option>
+                        {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                          <option key={d} value={d}>{d === 31 ? 'Last day of the month' : `The ${d}${d === 1 || d === 21 ? 'st' : d === 2 || d === 22 ? 'nd' : d === 3 || d === 23 ? 'rd' : 'th'}`}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      You pay
+                      <select value={p.pays ?? 'statement'} onChange={(e) => setPlan(a.id, { pays: e.target.value as CardPlan['pays'] })}>
+                        <option value="statement">The statement balance</option>
+                        <option value="full">The full balance</option>
+                        <option value="fixed">A set amount</option>
+                      </select>
+                    </label>
+                    {p.pays === 'fixed' && (
+                      <label>
+                        Amount
+                        <input
+                          type="number"
+                          inputMode="decimal"
+                          min="0"
+                          step="1"
+                          defaultValue={p.amount ?? ''}
+                          onBlur={(e) => setPlan(a.id, { amount: Number(e.target.value) > 0 ? Number(e.target.value) : undefined })}
+                        />
+                      </label>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
           <dl className="roles small">
             {ACCOUNT_ROLES.map((r) => (
               <div key={r.value}><dt>{r.label}</dt><dd className="muted">{r.hint}</dd></div>

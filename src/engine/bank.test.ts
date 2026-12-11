@@ -263,6 +263,31 @@ describe('dedupeTxns', () => {
     expect(dedupeTxns(txns, [acct('chk')])).toHaveLength(2);
   });
 
+  it('drops a pending charge whose posted copy is dated a day earlier', () => {
+    const txns = [tx('2026-12-06', -42.1, 'TRADER JOES 123'), tx('2026-12-07', -42.1, 'POS DEBIT PURCHASE', { pending: true })];
+    expect(dedupeTxns(txns, [acct('chk')]).map((t) => t.description)).toEqual(['TRADER JOES 123']);
+  });
+
+  it('drops a pending restaurant charge once it posts with the tip', () => {
+    const txns = [tx('2026-12-08', -48, 'OLIVE GARDEN 1452'), tx('2026-12-06', -40, 'OLIVE GARDEN', { pending: true })];
+    expect(dedupeTxns(txns, [acct('chk')]).map((t) => t.amount)).toEqual([-48]);
+  });
+
+  it('drops a gas-pump hold once the real amount posts', () => {
+    const txns = [tx('2026-12-08', -61.37, 'CHEVRON 0091'), tx('2026-12-07', -1, 'CHEVRON 0091', { pending: true }), tx('2026-12-07', -150, 'SHELL OIL', { pending: true }), tx('2026-12-08', -58.2, 'SHELL OIL 5521')];
+    expect(dedupeTxns(txns, [acct('chk')]).map((t) => t.amount)).toEqual([-61.37, -58.2]);
+  });
+
+  it('keeps a pending charge at the same store for a different amount that is no tip or hold', () => {
+    const txns = [tx('2026-12-08', -25, 'AMAZON MKTPL'), tx('2026-12-07', -80, 'AMAZON MKTPL', { pending: true })];
+    expect(dedupeTxns(txns, [acct('chk')])).toHaveLength(2);
+  });
+
+  it('does not pair on generic words alone', () => {
+    const txns = [tx('2026-12-08', -48, 'POS PURCHASE TARGET'), tx('2026-12-06', -40, 'POS PURCHASE WALGREENS', { pending: true })];
+    expect(dedupeTxns(txns, [acct('chk')])).toHaveLength(2);
+  });
+
   it('drops the same id repeated in an account', () => {
     const a = tx('2026-12-07', -20, 'TARGET');
     expect(dedupeTxns([a, { ...a }], [acct('chk')])).toHaveLength(1);

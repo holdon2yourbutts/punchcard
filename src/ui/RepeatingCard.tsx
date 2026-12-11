@@ -16,7 +16,7 @@ export default function RepeatingCard({ items, dismissed, onAdd, onIgnore, onRes
     <Fold card title="Repeating charges" summary={items.length ? `${items.length} to review` : 'None new'} open remember="budget.repeating">
       {items.length > 0 ? (
         <>
-          <p className="muted small">Charges that come every month at your bank but aren't bills yet. Add one and it's tracked like your other bills: on Coming up, held back from safe to spend, ticked off as it clears.</p>
+          <p className="muted small">Charges that come every month at your bank but aren't bills yet. Add one and it's tracked like your other bills: on Coming up, held back from Free until payday, ticked off as it clears.</p>
           <ul className="repeating">
             {items.map((r) => {
               const up = r.change && r.change.to > r.change.from;

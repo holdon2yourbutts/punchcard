@@ -27,7 +27,7 @@ export default function PayView({ period: periodParam }: { period?: string }) {
   const { paychecks, error } = usePaychecks(period.start, 1);
   const check = paychecks?.[0];
   const [picked, setPicked] = useState<CodeTotal | null>(null);
-  const taxes = check && tax ? paycheckTaxes(check.summary.gross, tax, { year: parseDate(check.payDate)[0] }) : null;
+  const taxes = check && tax ? paycheckTaxes(check.summary.gross, tax, { year: parseDate(check.payDate)[0], date: check.payDate }) : null;
 
   // What to move to Bills and Savings when this check lands: the 16th–end check is the one around the 5th.
   const accounts = bank && !bank.revoked ? bank.accounts : [];

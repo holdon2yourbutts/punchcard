@@ -22,7 +22,19 @@ export interface PaycheckDeduction {
    * aftertax: taken out after taxes (life insurance, legal plan…).
    */
   type: DeductionType;
+  /** First pay date it applies to (YYYY-MM-DD); missing = always has. */
+  from?: string;
+  /** Last pay date it applies to; missing = still going. Past amounts keep theirs, so old paychecks still use them. */
+  until?: string;
+  /** "Good through": costs like insurance change yearly, so after this it still applies but is flagged to update. */
+  reviewBy?: string;
 }
+
+/** The deductions taken from a paycheck paid on `date`. */
+export const deductionsOn = (ds: PaycheckDeduction[], date: string) => ds.filter((d) => (!d.from || d.from <= date) && (!d.until || date <= d.until));
+
+/** Deductions in use today whose good-through date has passed: their amounts may be out of date. */
+export const deductionsToReview = (ds: PaycheckDeduction[], today: string) => deductionsOn(ds, today).filter((d) => !!d.reviewBy && d.reviewBy < today);
 
 export interface TaxSettings {
   federal: {
@@ -191,11 +203,11 @@ export interface TaxResult {
 }
 
 /** A year's paychecks in pay-date order, carrying Social Security wages forward so the wage base is respected. */
-export function paychecksTaxes(grosses: number[], s: TaxSettings, year: number, periods = 24): TaxResult[] {
+export function paychecksTaxes(grosses: number[], s: TaxSettings, year: number, periods = 24, dates?: string[]): TaxResult[] {
   const out: TaxResult[] = [];
   let ssWages = 0;
-  for (const gross of grosses) {
-    const r = paycheckTaxes(gross, s, { year, periods, socialSecurityWagesBefore: ssWages });
+  for (const [i, gross] of grosses.entries()) {
+    const r = paycheckTaxes(gross, s, { year, periods, socialSecurityWagesBefore: ssWages, date: dates?.[i] });
     ssWages += r.wages.fica;
     out.push(r);
   }
@@ -206,7 +218,9 @@ export function paychecksTaxes(grosses: number[], s: TaxSettings, year: number, 
  * Taxes, deductions and take-home pay for one paycheck. `year` is the pay date's year (withholding follows the date
  * you're paid). Social Security stops at the wage base once `socialSecurityWagesBefore` (earlier this year) reaches it.
  */
-export function paycheckTaxes(gross: number, s: TaxSettings, opts: { year: number; periods?: number; socialSecurityWagesBefore?: number }): TaxResult {
+export function paycheckTaxes(gross: number, settings: TaxSettings, opts: { year: number; periods?: number; socialSecurityWagesBefore?: number; date?: string }): TaxResult {
+  // With the pay date, only the deductions (and amounts) in effect on it.
+  const s = opts.date ? { ...settings, deductions: deductionsOn(settings.deductions, opts.date) } : settings;
   const periods = opts.periods ?? 24;
   const tablesYear = TABLES[opts.year] ? opts.year : LATEST;
   const t = TABLES[tablesYear];
@@ -268,7 +282,8 @@ export interface WithholdingDrag {
  * year as a whole will be taxed. This compares the check against the year's projected rate: the rate on an average
  * check of `yearGrosses` (every paycheck paid in the year, actual and projected).
  */
-export function withholdingDrag(gross: number, yearGrosses: number[], s: TaxSettings, year: number, periods = 24): WithholdingDrag | null {
+export function withholdingDrag(gross: number, yearGrosses: number[], settings: TaxSettings, year: number, periods = 24, date?: string): WithholdingDrag | null {
+  const s = date ? { ...settings, deductions: deductionsOn(settings.deductions, date) } : settings;
   const checks = yearGrosses.filter((g) => g > 0);
   if (gross <= 0 || !checks.length) return null;
   const fixed = s.federal.extra + s.california.extra;

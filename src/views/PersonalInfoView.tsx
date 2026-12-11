@@ -87,7 +87,7 @@ export default function PersonalInfoView() {
       )}
       {draft.relationship && draft.relationship !== 'single' && draft.partnerIncome && (
         <p className="muted small">
-          Claude uses this for household questions (like how much the family can save). The app's own numbers, like safe to spend and the forecast, still
+          Claude uses this for household questions (like how much the family can save). The app's own numbers, like Free until payday and the forecast, still
           count only your accounts and pay.
         </p>
       )}

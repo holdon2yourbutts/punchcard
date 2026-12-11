@@ -1,11 +1,11 @@
 // The snapshot of someone's money that the budgeting advisor reads: built from what the app already works out,
 // rounded and labelled so Claude doesn't have to reconstruct anything, plus recent transactions. No account numbers
 // (scrubbed from descriptions and account names) or transaction ids.
-import { billsDue, CHECK_SOURCES, monthlyAmount, type Budget } from '../engine/budget';
+import { activeBills, billsDue, CHECK_SOURCES, monthlyAmount, notSeen, type BillDue, type Budget } from '../engine/budget';
 import { billAccount, setAsideAccount } from '../engine/accounts';
 import { billKey, NOT_SPENDING, type BankPrefs, type BankSnapshot } from '../engine/bank';
 import { scrubNumbers, transactionLines, TXN_DAYS } from '../engine/claudeData';
-import { addDays, parseDate } from '../engine/dates';
+import { addDays, dayDiff, parseDate } from '../engine/dates';
 import type { DayEnv, Paycheck } from '../engine/period';
 import { payTypes } from '../engine/payTypes';
 import { rateOn, sortRates } from '../engine/rates';
@@ -125,6 +125,8 @@ export function suggestionContext(...args: Parameters<typeof advisorContext>) {
     paychecks: c.paychecks.thisMonth,
     monthlyPlan: c.monthlyPlan,
     billsDue: c.billsDue,
+    ...('billsNotPaid' in c ? { billsNotPaid: c.billsNotPaid } : {}),
+    ...('creditCards' in c ? { creditCards: c.creditCards } : {}),
     setAsides: c.setAsides,
     accountPlan: c.accountPlan,
     spendingThisMonth: c.spending ? { total: c.spending.thisMonthTotal, byCategory: c.spending.thisMonthSoFar, lastMonthTotal: c.spending.lastMonthTotal } : null,
@@ -144,6 +146,23 @@ export function advisorContext(
 ) {
   const { today, safe, status, plan, repeating, monthChecks, trendChecks, amountOf, valueOf } = mp;
   const bankOn = !!bank && !bank.revoked;
+  const cleared = (b: BillDue) => mp.billMatches.has(billKey(b.bill.id, b.due));
+  const missed = (b: BillDue) => bankOn && notSeen(b, cleared(b), today);
+  const billStatus = (b: BillDue) =>
+    cleared(b)
+      ? 'cleared at the bank'
+      : b.unpaid
+        ? 'not paid (they marked it)'
+        : missed(b)
+          ? 'autopay, but no charge showed up at the bank: may not have gone through'
+          : b.paid
+            ? b.auto ? 'paid by autopay' : 'paid'
+            : b.due < today
+              ? 'overdue'
+              : 'upcoming';
+  const notPaid = billsDue(budget.bills, addDays(today, -40), addDays(today, -1), today).filter(
+    (b) => !cleared(b) && !(b.bill.added && b.due < b.bill.added) && (b.unpaid || missed(b) || !b.paid),
+  );
   const freq = (f: string) => (f === 'biweekly' ? 'every 2 weeks' : f);
   const months = forecastMonths(work.env, budget, valueOf, today, FORECAST_MONTHS);
   const sources = [...CHECK_SOURCES.map((c) => ({ id: c.value as string, name: c.label as string })), ...budget.incomes.map((i) => ({ id: i.id, name: i.name || 'Income' }))];
@@ -155,6 +174,18 @@ export function advisorContext(
     },
     importantDates: importantDatesContext(mp, budget, months),
     household: householdContext(budget.household, today),
+    ...(mp.cardDue.length
+      ? {
+          creditCards: mp.cardDue.map((c) => ({
+            name: scrubNumbers(c.name),
+            owedNow: c.owed,
+            ...(c.due ? { nextPaymentDue: c.due, estimatedStatementBalance: c.statement } : { nextPaymentDue: 'due day not set: whole balance counted as due now' }),
+            theyPay: c.pays === 'statement' ? 'the statement balance' : c.pays === 'full' ? 'the full balance' : 'a set amount',
+            nextPayment: c.amount,
+            comesOffFreeUntilPayday: c.beforePayday,
+          })),
+        }
+      : {}),
     payIs: mp.takeHome ? 'take-home (after taxes and deductions)' : 'gross (taxes not set up in the app)',
     accounts: bankOn
       ? bank.accounts.map((a) => ({
@@ -172,7 +203,7 @@ export function advisorContext(
           billsBeforePayday: safe.bills.map((b) => `${b.name} ${b.date} $${r(b.amount)}`),
           otherIncomeBeforePayday: safe.income.map((b) => `${b.name} ${b.date} $${r(b.amount)}`),
           heldBackForBudgets: safe.held,
-          ...(safe.owed > 0 ? { owedOnCards: safe.owed } : {}),
+          ...(safe.owed > 0 ? { cardPaymentsBeforePayday: safe.owed } : {}),
         }
       : null,
     accountPlan: mp.transfers
@@ -223,7 +254,7 @@ export function advisorContext(
       note: 'Where a bill can be paid from (the "id" goes in billPlan.from).',
       list: sources,
     },
-    bills: budget.bills.map((b) => {
+    bills: activeBills(budget.bills, today).map((b) => {
       const from = sources.find((s) => s.id === b.from);
       return {
         id: b.id,
@@ -237,12 +268,21 @@ export function advisorContext(
         ...(b.autopay ? { autopay: true } : {}),
       };
     }),
+    paidOffBills: budget.bills.filter((b) => b.paidOff && b.paidOff <= today).map((b) => `${b.name} (${r(monthlyAmount(b.amount, b.recurrence.frequency))}/mo, paid off ${b.paidOff})`),
     billsDue: billsDue(budget.bills, addDays(today, -7), addDays(today, BILL_DAYS), today).map((b) => ({
       name: b.bill.name,
       due: b.due,
       amount: r(b.bill.amount),
-      status: mp.billMatches.has(billKey(b.bill.id, b.due)) ? 'cleared at the bank' : b.paid ? 'paid' : b.due < today ? 'overdue' : 'upcoming',
+      status: billStatus(b),
     })),
+    ...(notPaid.length
+      ? {
+          billsNotPaid: {
+            note: 'Past-due bills still owed, from the last 40 days. Those due this month are counted in safeToSpend and the balances as still to come out.',
+            bills: notPaid.map((b) => ({ name: b.bill.name, due: b.due, amount: r(b.bill.amount), daysLate: dayDiff(b.due, today), status: billStatus(b) })),
+          },
+        }
+      : {}),
     otherIncome: budget.incomes.map((i) => ({ name: i.name, amount: r(i.amount), often: freq(i.recurrence.frequency) })),
     setAsides: (budget.setAsides ?? []).filter((s) => s.amount > 0).map((s) => ({ name: s.name, perMonth: r(s.amount), keptIn: setAsideAccount(s, mp.savingsAccounts.length > 0) })),
     spending: status

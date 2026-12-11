@@ -59,6 +59,8 @@ export interface BankPrefs extends CategoryChoices {
   autoSorted: AutoSorted | null;
   /** Receipt items you put in a category, by item name (src/engine/splits.ts itemKey): used for the next receipt. */
   itemRules?: Record<string, string>;
+  /** Each credit card's payment due day and what they pay, by account id (src/engine/accounts.ts CardPlan). */
+  cardPlans?: Record<string, { dueDay?: number; pays?: 'statement' | 'full' | 'fixed'; amount?: number }>;
 }
 
 export interface AutoSorted {
@@ -422,13 +424,33 @@ export function projectBalance(start: number, rows: FlowRow[], today: string, ar
 
 /** Days after a pending charge that its posted copy can land. */
 const POST_WINDOW = 7;
+/** Days before: some banks date the posted copy by when you bought it, earlier than the pending one. */
+const POST_EARLY = 3;
+/** Words in many descriptions that say nothing about the merchant. */
+const GENERIC_WORDS = new Set(
+  'pos debit credit card purchase pending ach payment visa mastercard recurring online the inc llc ltd corp com www sq tst pp paypal withdrawal deposit transfer check checkcard dbt crd pur auth authorization memo trans transaction store'.split(' '),
+);
+/** Merchant words: generic ones and short ones (state codes, store numbers) left out. */
+const merchantWords = (d: string) => descWords(d).filter((w) => w.length > 2 && !GENERIC_WORDS.has(w));
+/**
+ * A pending charge for a different amount than what posted: a tip added (posted up to 35% more), or a hold such as
+ * a gas pump's $1 or a round $50–$200 that posts for what you actually pumped.
+ */
+const changedAmount = (pending: number, posted: number) => {
+  const p = Math.abs(pending);
+  const t = Math.abs(posted);
+  if (Math.sign(pending) !== Math.sign(posted)) return false;
+  if (t >= p && t <= p * 1.35 + 0.01) return true;
+  return p <= 1.01 || (p >= 50 && p % 25 === 0 && t < p);
+};
 
 /**
  * Drops copies SimpleFIN can send of one transaction, keeping the order:
  * - the same id twice in an account;
  * - the same account linked twice (same name and institution): its transactions again under the other account's id;
- * - a pending charge that has since posted under a new id (same account and amount, posted the same day or within a
- *   week after, sharing a word of the description; each posted charge stands in for one pending one).
+ * - a pending charge that has since posted under a new id: same account, posted from 3 days before to a week after.
+ *   First pass: the same amount, sharing a word of the description (or within 3 days). Second pass, for what's left:
+ *   a tip or a hold changed the amount, sharing a merchant word. Each posted charge stands in for one pending one.
  */
 export function dedupeTxns(txns: BankTxn[], accounts: BankAccount[]): BankTxn[] {
   // The same account linked twice: map each copy to the first one listed.
@@ -469,23 +491,25 @@ export function dedupeTxns(txns: BankTxn[], accounts: BankAccount[]): BankTxn[] 
   // A pending charge whose posted copy has arrived.
   const used = new Set<BankTxn>();
   const drop = new Set<BankTxn>();
-  for (const p of out) {
-    if (!p.pending) continue;
-    const words = new Set(descWords(p.description));
-    const posted = out.find(
-      (t) =>
-        !t.pending &&
-        !used.has(t) &&
-        home(t) === home(p) &&
-        Math.abs(t.amount - p.amount) < 0.005 &&
-        t.date >= p.date &&
-        dayDiff(p.date, t.date) <= POST_WINDOW &&
-        descWords(t.description).some((w) => words.has(w)),
-    );
-    if (posted) {
-      used.add(posted);
-      drop.add(p);
+  const near = (p: BankTxn, t: BankTxn) => !t.pending && !used.has(t) && home(t) === home(p) && dayDiff(p.date, t.date) >= -POST_EARLY && dayDiff(p.date, t.date) <= POST_WINDOW;
+  const pass = (fits: (p: BankTxn, t: BankTxn) => boolean) => {
+    for (const p of out) {
+      if (!p.pending || drop.has(p)) continue;
+      const posted = out.find((t) => near(p, t) && fits(p, t));
+      if (posted) {
+        used.add(posted);
+        drop.add(p);
+      }
     }
-  }
+  };
+  pass((p, t) => {
+    if (Math.abs(t.amount - p.amount) >= 0.005) return false;
+    const words = new Set(descWords(p.description));
+    return descWords(t.description).some((w) => words.has(w)) || Math.abs(dayDiff(p.date, t.date)) <= 3;
+  });
+  pass((p, t) => {
+    const words = new Set(merchantWords(p.description));
+    return changedAmount(p.amount, t.amount) && merchantWords(t.description).some((w) => words.has(w));
+  });
   return drop.size ? out.filter((t) => !drop.has(t)) : out;
 }

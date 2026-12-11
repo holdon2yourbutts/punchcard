@@ -3,15 +3,15 @@
 // From the roles come the transfer plan for each paycheck and whether the Bills account will cover what's due.
 import type { BankAccount, BankTxn } from './bank';
 import { CHECK_SOURCES, monthlyAmount, type Bill, type Budget, type FlowRow, type SetAside } from './budget';
-import { dayDiff, parseDate } from './dates';
+import { addDays, dayDiff, daysInMonth, parseDate, ymd } from './dates';
 
 export type AccountRole = 'everyday' | 'bills' | 'savings' | 'card' | 'ignore';
 
 export const ACCOUNT_ROLES: { value: AccountRole; label: string; hint: string }[] = [
-  { value: 'everyday', label: 'Everyday', hint: 'Paychecks land here; day-to-day spending. Safe to spend comes from it.' },
+  { value: 'everyday', label: 'Everyday', hint: 'Paychecks land here; day-to-day spending. Free until payday comes from it.' },
   { value: 'bills', label: 'Bills', hint: 'Bills come out of it. Each paycheck moves in what its bills need.' },
   { value: 'savings', label: 'Savings', hint: 'Set-asides go here from each paycheck.' },
-  { value: 'card', label: 'Credit card', hint: 'Purchases count as spending; what you owe comes off safe to spend.' },
+  { value: 'card', label: 'Credit card', hint: 'Purchases count as spending; what you owe comes off Free until payday.' },
   { value: 'ignore', label: 'Ignore', hint: "Left out everywhere: someone else's account, an old one." },
 ];
 
@@ -41,6 +41,67 @@ export const usable = (accounts: BankAccount[]) => r2(accounts.reduce((s, a) => 
 
 /** What's owed on credit cards (cards report what you owe as a negative balance; some banks as positive). */
 export const owedOnCards = (cards: BankAccount[]) => r2(cards.reduce((s, a) => s + Math.abs(a.balance), 0));
+
+/** How they pay a card: its payment due day, and what they pay each time. Saved in bank prefs by account id. */
+export interface CardPlan {
+  /** Day of the month the payment is due (1–31; later days fall on the month's last day). */
+  dueDay?: number;
+  /** statement: the statement balance (the default); full: everything owed; fixed: a set amount. */
+  pays?: 'statement' | 'full' | 'fixed';
+  /** For 'fixed'. */
+  amount?: number;
+}
+
+/** A card's next payment. */
+export interface CardDue {
+  id: string;
+  name: string;
+  /** Everything owed now. */
+  owed: number;
+  /** When the next payment is due; null when no due day is set. */
+  due: string | null;
+  /** Estimated statement balance still to pay, when a due day is set. */
+  statement: number | null;
+  pays: NonNullable<CardPlan['pays']>;
+  /** What the next payment will be. */
+  amount: number;
+  /** Due before the next paycheck lands (or no due day set): comes off what's free until payday. */
+  beforePayday: boolean;
+}
+
+/** Days from the statement closing to the payment due date (card issuers give at least 21; most about 25). */
+export const STATEMENT_DAYS = 25;
+
+/** The next time a monthly due day comes, today included. */
+export function nextDueDate(dueDay: number, today: string): string {
+  const [y, m] = parseDate(today);
+  const on = (yy: number, mm: number) => ymd(yy, mm, Math.min(dueDay, daysInMonth(yy, mm)));
+  const here = on(y, m);
+  return here >= today ? here : m === 12 ? on(y + 1, 1) : on(y, m + 1);
+}
+
+/**
+ * Each card's next payment. The statement balance is estimated as what's owed now less purchases since the
+ * statement closed (about 25 days before the due date): those go on the next bill. Without a due day, the whole
+ * balance counts as due now, as before.
+ */
+export function cardDues(cards: BankAccount[], plans: Record<string, CardPlan>, txns: BankTxn[], today: string, payday: string): CardDue[] {
+  return cards.map((a) => {
+    const plan = plans[a.id] ?? {};
+    const owed = r2(Math.abs(a.balance));
+    const pays = plan.pays ?? 'statement';
+    if (!plan.dueDay) return { id: a.id, name: a.name, owed, due: null, statement: null, pays, amount: pays === 'fixed' && plan.amount ? r2(Math.min(plan.amount, owed)) : owed, beforePayday: true };
+    const due = nextDueDate(plan.dueDay, today);
+    const closed = addDays(due, -STATEMENT_DAYS);
+    const since = txns.filter((t) => t.account === a.id && t.amount < 0 && t.date > closed).reduce((s, t) => s - t.amount, 0);
+    const statement = r2(Math.max(0, owed - since));
+    const amount = pays === 'full' ? owed : pays === 'fixed' ? r2(Math.min(plan.amount ?? 0, owed)) : statement;
+    return { id: a.id, name: a.name, owed, due, statement, pays, amount, beforePayday: due < payday };
+  });
+}
+
+/** What comes off what's free until payday for cards: payments due before it. */
+export const cardsDueBeforePayday = (dues: CardDue[]) => r2(dues.filter((d) => d.beforePayday).reduce((s, d) => s + d.amount, 0));
 
 export const billAccount = (bill: Bill, hasBillsAccount: boolean): BillAccount => bill.account ?? (hasBillsAccount ? 'bills' : 'everyday');
 export const setAsideAccount = (x: SetAside, hasSavings: boolean): SetAsideAccount => x.account ?? (hasSavings ? 'savings' : 'everyday');

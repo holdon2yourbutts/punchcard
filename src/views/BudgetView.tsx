@@ -38,14 +38,14 @@ export default function BudgetView() {
         <section className="card">
           <h2>Budget</h2>
           <p className="muted">
-            <a href={href({ view: 'settings', section: 'bank' })}>Connect your bank</a> to see what's safe to spend, track spending against budgets, and find repeating charges.
+            <a href={href({ view: 'settings', section: 'bank' })}>Connect your bank</a> to see what's free until payday, track spending against budgets, and find repeating charges.
           </p>
         </section>
       )}
       {bankOn && !checking && (
-        <p className="muted small">Set which account is Everyday in <a href={href({ view: 'settings', section: 'bank' })}>Settings → Bank connection</a> to see what's safe to spend.</p>
+        <p className="muted small">Set which account is Everyday in <a href={href({ view: 'settings', section: 'bank' })}>Settings → Bank connection</a> to see what's free until payday.</p>
       )}
-      {safe && checking && <SafeToSpendCard s={safe} accountName={checking.name} hasBudgets={!!status?.budgeted} hasBillsAccount={mp.billsAccounts.length > 0} />}
+      {safe && checking && <SafeToSpendCard s={safe} accountName={checking.name} hasBudgets={!!status?.budgeted} hasBillsAccount={mp.billsAccounts.length > 0} cards={mp.cardDue} />}
       {mp.transfers && (
         <TransferPlanCard
           plan={mp.transfers}

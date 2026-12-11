@@ -121,6 +121,9 @@ function taxFromDoc(d: DocumentData | undefined): TaxSettings | null {
       name: typeof x.name === 'string' ? x.name : '',
       amount: num(x.amount),
       type: oneOf(x.type, ['pretax', 'retirement', 'aftertax'] as const, 'pretax'),
+      from: isDate(x.from) ? x.from : undefined,
+      until: isDate(x.until) ? x.until : undefined,
+      reviewBy: isDate(x.reviewBy) ? x.reviewBy : undefined,
     })),
     showTakeHome: d.showTakeHome !== false,
   };
@@ -213,6 +216,8 @@ function budgetFromDoc(d: DocumentData | undefined): Budget {
       autopay: b.autopay === true,
       from: typeof b.from === 'string' && b.from ? b.from : undefined,
       account: b.account === 'bills' || b.account === 'everyday' || b.account === 'card' ? b.account : undefined,
+      paidOff: isDate(b.paidOff) ? b.paidOff : undefined,
+      unpaid: arr<unknown>(b.unpaid).filter(isDate),
     }];
   });
   const incomes = arr<DocumentData>(d?.incomes).flatMap((x, i): Income[] => {
@@ -329,6 +334,18 @@ export function watchBankPrefs(uid: string, onData: (p: BankPrefs) => void, onEr
               }
             : null,
         itemRules: strMap(d?.itemRules),
+        cardPlans: Object.fromEntries(
+          Object.entries((d?.cardPlans ?? {}) as Record<string, DocumentData>)
+            .filter((e) => e[1] && typeof e[1] === 'object')
+            .map(([id, p]) => [
+              id,
+              {
+                ...(Number.isInteger(p.dueDay) && p.dueDay >= 1 && p.dueDay <= 31 ? { dueDay: p.dueDay as number } : {}),
+                ...(p.pays === 'statement' || p.pays === 'full' || p.pays === 'fixed' ? { pays: p.pays as 'statement' | 'full' | 'fixed' } : {}),
+                ...(typeof p.amount === 'number' && Number.isFinite(p.amount) && p.amount > 0 ? { amount: p.amount as number } : {}),
+              },
+            ]),
+        ),
         budgets: Object.fromEntries(
           Object.entries((d?.budgets ?? {}) as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]) && e[1] > 0),
         ),

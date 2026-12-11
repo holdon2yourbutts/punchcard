@@ -39,7 +39,15 @@ export interface Bill {
   from?: string;
   /** Which account it comes out of. Unset = the Bills account when there is one, else Everyday. */
   account?: 'bills' | 'everyday' | 'card';
+  /** Paid off on this date (the last payment): no more due dates after it, and it's out of the monthly costs. */
+  paidOff?: string;
+  /** Due dates they marked as not paid (an autopay that didn't go through, a bill that's late): still owed, whatever autopay says. */
+  unpaid?: string[];
 }
+
+/** Bills still running: not paid off, and not past their end date. Paid-off bills stay saved for history. */
+export const activeBills = (bills: Bill[], today: string) =>
+  bills.filter((b) => !(b.paidOff && b.paidOff <= today) && !(b.recurrence.end && b.recurrence.end < today));
 
 /** Money put aside every month before it's free to spend or invest: savings, a custodial account, groceries… */
 export interface SetAside {
@@ -176,6 +184,8 @@ export interface BillDue {
   paid: boolean;
   /** Paid by autopay (its due date has come), not ticked by hand. */
   auto?: boolean;
+  /** They marked this due date as not paid. */
+  unpaid?: boolean;
 }
 
 export interface IncomeDue {
@@ -189,9 +199,10 @@ export const billsDue = (bills: Bill[], from: string, to: string, today?: string
   bills
     .flatMap((bill) =>
       occurrences(bill.recurrence, from, to).map((o): BillDue => {
-        const ticked = bill.paid.includes(o.due);
-        const auto = !ticked && !!bill.autopay && !!today && o.due <= today;
-        return { bill, due: o.due, paid: ticked || auto, ...(auto ? { auto } : {}) };
+        const marked = !!bill.unpaid?.includes(o.due);
+        const ticked = !marked && bill.paid.includes(o.due);
+        const auto = !ticked && !marked && !!bill.autopay && !!today && o.due <= today;
+        return { bill, due: o.due, paid: ticked || auto, ...(auto ? { auto } : {}), ...(marked ? { unpaid: true } : {}) };
       }),
     )
     .sort((a, b) => a.due.localeCompare(b.due) || a.bill.name.localeCompare(b.bill.name));
@@ -201,13 +212,42 @@ export const incomeDue = (incomes: Income[], from: string, to: string): IncomeDu
     .flatMap((income) => occurrences(income.recurrence, from, to, income).map((o) => ({ income, ...o })))
     .sort((a, b) => a.date.localeCompare(b.date) || a.income.name.localeCompare(b.income.name));
 
-/** Mark or unmark one due date of a bill as paid. */
+/** Mark or unmark one due date of a bill as paid. Marking it paid clears a "not paid" mark. */
 export function setPaid(budget: Budget, billId: string, due: string, paid: boolean): Budget {
   return {
     ...budget,
-    bills: budget.bills.map((b) => (b.id !== billId ? b : { ...b, paid: paid ? [...new Set([...b.paid, due])].sort() : b.paid.filter((d) => d !== due) })),
+    bills: budget.bills.map((b) =>
+      b.id !== billId
+        ? b
+        : { ...b, paid: paid ? [...new Set([...b.paid, due])].sort() : b.paid.filter((d) => d !== due), ...(paid && b.unpaid ? { unpaid: b.unpaid.filter((d) => d !== due) } : {}) },
+    ),
   };
 }
+
+/** Mark one due date of a bill as not paid (it stays owed, even on autopay), or clear that mark. */
+export function setUnpaid(budget: Budget, billId: string, due: string, unpaid: boolean): Budget {
+  return {
+    ...budget,
+    bills: budget.bills.map((b) =>
+      b.id !== billId
+        ? b
+        : unpaid
+          ? { ...b, paid: b.paid.filter((d) => d !== due), unpaid: [...new Set([...(b.unpaid ?? []), due])].sort() }
+          : { ...b, unpaid: (b.unpaid ?? []).filter((d) => d !== due) },
+    ),
+  };
+}
+
+/** Days an autopay bill gets to show up at the bank before it looks missed. */
+export const AUTOPAY_GRACE = 3;
+
+/**
+ * An autopay bill that should have come out by now but no charge for it showed up at the bank: it may not have gone
+ * through. Only with a bank connection (`cleared` says which due dates matched a charge), and only for the last 40
+ * days, which the bank history covers.
+ */
+export const notSeen = (b: BillDue, cleared: boolean, today: string) =>
+  !!b.auto && !cleared && b.due < addDays(today, -AUTOPAY_GRACE) && b.due >= addDays(today, -40) && !(b.bill.added && b.due < b.bill.added);
 
 // ---- Cash flow by month ----
 

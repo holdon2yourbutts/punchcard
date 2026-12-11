@@ -3,6 +3,7 @@ import { setOpenChat } from '../data/advisorChats';
 import { useMoney } from '../data/useMoney';
 import { useUserData } from '../data/userData';
 import AdvisorCard from './AdvisorCard';
+import { setChatOpen, useChatUnread } from './chatUnread';
 import ErrorBoundary from './ErrorBoundary';
 
 /** The chat, mounted only while the panel is open (it works out the money snapshot Claude reads). */
@@ -16,18 +17,21 @@ export default function ClaudeSheet() {
   const { uid } = useUserData();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDialogElement>(null);
+  const unread = useChatUnread();
 
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
     if (open && !d.open) d.showModal();
     if (!open && d.open) d.close();
+    setChatOpen(open);
   }, [open]);
 
   return (
     <>
-      <button type="button" className="fab" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <button type="button" className={`fab${unread ? ' unread' : ''}`} aria-haspopup="dialog" aria-label={unread ? 'Ask Claude: new reply' : undefined} onClick={() => setOpen(true)}>
         <span aria-hidden>✦</span> Ask Claude
+        {unread && <span className="fab-dot" aria-hidden />}
       </button>
       <dialog
         ref={ref}

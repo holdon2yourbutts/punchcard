@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { replyArrived } from './chatUnread';
 import { newChatId, openChatId, setOpenChat, takeLocalChats, type SavedChat } from '../data/advisorChats';
 import { advisorContext, suggestionContext } from '../data/advisorContext';
 import { askAdvisor, NeedsConfirm, suggestQuestions, type AdvisorAnswer, type ChatTurn } from '../data/aiApi';
@@ -129,6 +130,8 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
   /** The day's suggested questions (undefined while loading, null when there are none yet). */
   const [suggested, setSuggested] = useState<Suggestions | null | undefined>(undefined);
   const endRef = useRef<HTMLDivElement>(null);
+  /** The newest message, so a reply opens at its top rather than its bottom. */
+  const lastRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   const chatRef = useRef(chatId);
   useEffect(() => {
@@ -168,9 +171,13 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
     if (saved && JSON.stringify(saved.turns) === JSON.stringify(turns.slice(-saved.turns.length || undefined))) return;
     keep(uid, chatId, turns);
   }, [turns, uid, chatId]);
+  // A new reply (or the chat opening on one): show the top of Claude's message, so it reads from the start. While
+  // waiting: show the question just sent and "Thinking…".
+  const lastRole = turns.at(-1)?.role;
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  }, [turns.length, busy]);
+    if (lastRole === 'assistant' && !busy) lastRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    else endRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [turns.length, busy, lastRole]);
 
   const settle = (o: Outcome) => {
     if (!mounted.current) return;
@@ -236,6 +243,7 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
       .then((o) => {
         keep(uid, o.chatId, o.turns);
         pending.delete(uid);
+        replyArrived();
         return o;
       });
     pending.set(uid, p);
@@ -373,7 +381,7 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
       )}
       <div className="chat" hidden={showHistory}>
         {turns.map((t, i) => (
-          <div key={i} className={`bubble ${t.role}`}>
+          <div key={i} ref={i === turns.length - 1 ? lastRef : undefined} className={`bubble ${t.role}`}>
             <div className="bubble-text">{t.text}</div>
             {t.budgets && (
               <div className="proposal">

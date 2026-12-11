@@ -1,9 +1,10 @@
 import { useState } from 'react';
-import { monthIncome, monthTitle, monthlyAmount, setPaid, type BillDue } from '../engine/budget';
+import { activeBills, monthIncome, monthTitle, monthlyAmount, setPaid, type BillDue } from '../engine/budget';
 import { useMoney } from '../data/useMoney';
 import { useMonthFlow } from '../data/useMonthFlow';
 import { useUserData } from '../data/userData';
 import { fmtDate, money } from '../ui/format';
+import BillMarks from '../ui/BillMarks';
 import Fold from '../ui/Fold';
 import MonthPicker from '../ui/MonthPicker';
 import { href } from '../ui/route';
@@ -15,17 +16,17 @@ const MONTHS = 12;
 export default function CashFlowView() {
   const { budget, saveBudget } = useUserData();
   const mp = useMoney();
-  const { today, y, m, monthName, amountOf, monthChecks, checking, billMatches, depositMatches } = mp;
+  const { today, y, m, monthName, amountOf, monthChecks, checking, billMatches, depositMatches, bankOn } = mp;
   const [error, setError] = useState('');
   /** The month shown, as months after this one. */
   const [offset, setOffset] = useState(0);
-  const { group, rows, balance, fromBills } = useMonthFlow(mp, offset);
+  const { group, rows, balance, fromBills, missed } = useMonthFlow(mp, offset);
   const month = monthChecks ? monthIncome(today, monthChecks.map(amountOf), budget) : null;
   const empty = !budget.bills.length && !budget.incomes.length;
 
-  const togglePaid = (b: BillDue) => {
+  const togglePaid = (b: BillDue, paid: boolean) => {
     setError('');
-    saveBudget(setPaid(budget, b.bill.id, b.due, !b.paid)).catch((e) => {
+    saveBudget(setPaid(budget, b.bill.id, b.due, paid)).catch((e) => {
       console.error(e);
       setError("Couldn't save. Check your connection and try again.");
     });
@@ -35,7 +36,7 @@ export default function CashFlowView() {
     xs.reduce((s, x) => s + monthlyAmount(x.amount, x.recurrence.frequency), 0);
   const coming = rows.filter((r) => r.kind === 'paycheck' || r.kind === 'income').reduce((s, r) => s + r.amount, 0);
   const bills = rows.filter((r) => r.kind === 'bill').reduce((s, r) => s + r.amount, 0);
-  const unpaid = rows.filter((r) => r.bill && !r.bill.paid && !billMatches.has(r.key)).reduce((s, r) => s + r.amount, 0);
+  const unpaid = rows.filter((r) => r.bill && (!r.bill.paid || missed(r)) && !billMatches.has(r.key)).reduce((s, r) => s + r.amount, 0);
 
   return (
     <>
@@ -66,7 +67,8 @@ export default function CashFlowView() {
               {rows.map((r) => {
                 const clearedTxn = r.bill ? billMatches.get(r.key) : undefined;
                 const deposit = r.bill ? undefined : depositMatches.get(r.key);
-                const paid = !!r.bill?.paid || !!clearedTxn;
+                const gone = missed(r);
+                const paid = (!!r.bill?.paid && !gone) || !!clearedTxn;
                 const after = balance?.points.get(r.key);
                 return (
                   <li key={r.key} className={`${r.kind}${paid ? ' paid' : ''}${r.bill && !paid && r.date < today ? ' overdue' : ''}`}>
@@ -75,8 +77,8 @@ export default function CashFlowView() {
                         <input
                           type="checkbox"
                           checked={paid}
-                          disabled={r.bill.auto || (!!clearedTxn && !r.bill.paid)}
-                          onChange={() => togglePaid(r.bill!)}
+                          disabled={(r.bill.auto && !gone) || (!!clearedTxn && !r.bill.paid)}
+                          onChange={() => togglePaid(r.bill!, !paid)}
                           aria-label={`${r.label} paid${clearedTxn ? ' (cleared at the bank)' : r.bill.auto ? ' by autopay' : ''}`}
                         />
                       </label>
@@ -87,16 +89,19 @@ export default function CashFlowView() {
                       <span className="flow-label">{r.label}</span>
                       <span className="muted small">
                         {fmtDate(r.date)}
-                        {r.bill && !paid && r.date < today && ' · overdue'}
+                        {r.bill && !paid && r.date < today && !gone && !r.bill.unpaid && ' · overdue'}
+                        {r.bill?.unpaid && ' · marked not paid'}
+                        {gone && ' · autopay not seen at the bank'}
                         {fromBills(r) && ' · from Bills'}
                         {r.kind === 'transfer' && ' · from Everyday'}
                         {clearedTxn
                           ? ` · ${clearedTxn.manual ? 'linked' : 'cleared'} ${fmtDate(clearedTxn.txn.date)}${clearedTxn.txns.length > 1 ? ` (${clearedTxn.txns.length} charges)` : ''}${Math.abs(clearedTxn.diff) >= 0.01 ? ` · est. ${money(clearedTxn.paid - clearedTxn.diff)}` : ''}`
-                          : r.bill?.paid
+                          : r.bill?.paid && !gone
                             ? r.bill.auto ? ' · autopay' : ' · paid'
-                            : r.bill?.bill.autopay ? ' · autopay' : ''}
+                            : r.bill?.bill.autopay && !gone && !r.bill.unpaid ? ' · autopay' : ''}
                         {deposit && ` · deposited ${money(deposit.txn.amount)}${deposit.txn.date !== r.date ? ` ${fmtDate(deposit.txn.date)}` : ''}`}
                       </span>
+                      {r.bill && !clearedTxn && <BillMarks b={r.bill} missed={gone} assumed={!bankOn && !!r.bill.auto} />}
                     </span>
                     <span className="flow-end">
                       <span className="flow-amount">{r.kind === 'bill' || r.kind === 'transfer' ? '−' : '+'}{money(r.amount)}</span>
@@ -139,7 +144,7 @@ export default function CashFlowView() {
           </div>
           <p className="muted small">
             {mp.takeHome ? 'Take-home' : 'Gross'} · {month.paycheckCount} paycheck{month.paycheckCount === 1 ? '' : 's'} {money(month.paychecks)}
-            {month.other > 0 && ` · other income ${money(month.other)}`} · bills ≈ {money(perMonth(budget.bills))}/mo
+            {month.other > 0 && ` · other income ${money(month.other)}`} · bills ≈ {money(perMonth(activeBills(budget.bills, today)))}/mo
           </p>
         </Fold>
       )}

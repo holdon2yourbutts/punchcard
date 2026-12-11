@@ -2,8 +2,8 @@
 // landed deposits), spending against budgets, safe to spend, the monthly plan, and repeating charges.
 import { useMemo } from 'react';
 import { basePayEstimator } from '../engine/basePay';
-import { billsDue, incomeDue, monthAfter, monthPlan, paycheckArrival, type CheckAmount } from '../engine/budget';
-import { accountRoles, billAccount, billsCoverage, owedOnCards, ownTransfers, transferPlan, usable, withRole } from '../engine/accounts';
+import { activeBills, billsDue, incomeDue, monthAfter, monthPlan, paycheckArrival, type CheckAmount } from '../engine/budget';
+import { accountRoles, billAccount, billsCoverage, cardDues, cardsDueBeforePayday, owedOnCards, ownTransfers, transferPlan, usable, withRole } from '../engine/accounts';
 import { billKey, categoryList, matchBillsWithLinks, matchDeposits, spending, type BankAccount, type Expected, type Match } from '../engine/bank';
 import { budgetStatus, safeToSpend, type Upcoming } from '../engine/spendPlan';
 import { findRecurring } from '../engine/recurring';
@@ -39,7 +39,7 @@ export function useMoney() {
     const gross = c.summary.gross + base.gross - c.summary.scheduledGross;
     return {
       payDate: paycheckArrival(c.period, budget.paycheckDayEarly),
-      amount: t ? paycheckTaxes(gross, t, { year: parseDate(c.payDate)[0] }).net : gross,
+      amount: t ? paycheckTaxes(gross, t, { year: parseDate(c.payDate)[0], date: c.payDate }).net : gross,
       label: `${t ? 'Paycheck (take-home' : 'Paycheck (gross'}${base.estimated ? ', estimated' : ''})`,
     };
   };
@@ -107,13 +107,15 @@ export function useMoney() {
     payday = paycheckArrival(payPeriod, budget.paycheckDayEarly);
   }
   const owed = owedOnCards(cards);
+  /** Each card's next payment; only those due before payday come off what's free. */
+  const cardDue = cardDues(cards, bankPrefs.cardPlans ?? {}, bankOn ? bank.transactions : [], today, payday);
   const unpaidBefore = (to: string) =>
-    billsDue(budget.bills, ymd(y, m, 1), to, today).filter((b) => !(billMatches.has(billKey(b.bill.id, b.due)) || (b.paid && !(b.auto && b.due >= addDays(today, -3)))));
+    billsDue(budget.bills, ymd(y, m, 1), to, today).filter((b) => !(billMatches.has(billKey(b.bill.id, b.due)) || (b.paid && !(bankOn && b.auto))));
   const safe = checking && status
     ? safeToSpend({
         // A pending charge can be in the available balance before it's in the current one.
         balance: usable([checking]),
-        owed,
+        owed: cardsDueBeforePayday(cardDue),
         today,
         payday,
         // Bills paid from the Bills account don't come out of Everyday.
@@ -129,10 +131,12 @@ export function useMoney() {
     : null;
 
   // ---- Monthly plan: this month's two paychecks at scheduled (base) pay ----
-  const valueOf = (gross: number, payDate: string) => (t ? paycheckTaxes(gross, t, { year: parseDate(payDate)[0] }).net : gross);
+  const valueOf = (gross: number, payDate: string) => (t ? paycheckTaxes(gross, t, { year: parseDate(payDate)[0], date: payDate }).net : gross);
   const [check1, check2] = monthChecks ?? [];
-  const plan = check1 && check2 && (budget.bills.length || budget.incomes.length || budget.setAsides?.length)
-    ? monthPlan(budget, { check1: valueOf(baseOf(check1), check1.payDate), check2: valueOf(baseOf(check2), check2.payDate) })
+  // Monthly costs leave out paid-off and ended bills.
+  const running = { ...budget, bills: activeBills(budget.bills, today) };
+  const plan = check1 && check2 && (running.bills.length || budget.incomes.length || budget.setAsides?.length)
+    ? monthPlan(running, { check1: valueOf(baseOf(check1), check1.payDate), check2: valueOf(baseOf(check2), check2.payDate) })
     : null;
   const extraPay = (monthChecks ?? []).reduce((s, c) => s + valueOf(c.summary.gross, c.payDate) - valueOf(c.summary.scheduledGross, c.payDate), 0);
 
@@ -144,13 +148,13 @@ export function useMoney() {
         payday,
       )
     : null;
-  const transfers = transferPlan(budget, hasBills, savingsAccounts.length > 0);
+  const transfers = transferPlan(running, hasBills, savingsAccounts.length > 0);
 
   return {
     today, y, m, monthName, takeHome: !!t, amountOf, monthChecks, trendChecks,
     bankOn, checking, billMatches, depositMatches,
     spent, categories, status, lastMonth, repeating, safe,
     plan, extraPay, valueOf, baseOf,
-    splits, offBankTxns: offBank.txns, roles, everyday, billsAccounts, savingsAccounts, cards, owed, transferIds, coverage, transfers, payday,
+    splits, offBankTxns: offBank.txns, roles, everyday, billsAccounts, savingsAccounts, cards, owed, cardDue, transferIds, coverage, transfers, payday,
   };
 }

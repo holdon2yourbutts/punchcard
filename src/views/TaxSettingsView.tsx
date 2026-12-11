@@ -1,17 +1,21 @@
 import { useState } from 'react';
-import { parseDate } from '../engine/dates';
-import { caAllowanceCredit, DEFAULT_TAX_SETTINGS, dependentCredits, paycheckTaxes, type DeductionType, type PaycheckDeduction, type TaxSettings } from '../engine/taxes';
+import { addDays, parseDate } from '../engine/dates';
+import { caAllowanceCredit, DEFAULT_TAX_SETTINGS, deductionsOn, dependentCredits, paycheckTaxes, type DeductionType, type PaycheckDeduction, type TaxSettings } from '../engine/taxes';
 import { trackWrite } from '../data/store';
 import { useUserData } from '../data/userData';
 import TaxBreakdown from '../ui/TaxBreakdown';
 import Fold from '../ui/Fold';
-import { money } from '../ui/format';
+import { fmtDate, money } from '../ui/format';
 
 const newId = () => (crypto.randomUUID?.() ?? String(Date.now())).slice(0, 8);
 const n = (v: string) => (v === '' ? 0 : Number(v));
 const FEDERAL_STATUS = { single: 'Single', mfj: 'Married filing jointly', hoh: 'Head of household' } as const;
 const CA_STATUS = { single: 'Single', married: 'Married (one income)', hoh: 'Head of household' } as const;
 const plural = (k: number, word: string) => `${k} ${word}${k === 1 ? '' : 's'}`;
+/** A year from a date, less a day: "good through" for a new amount (benefits usually renew yearly). */
+const yearAfter = (date: string) => addDays(`${Number(date.slice(0, 4)) + 1}${date.slice(4)}`, -1);
+/** Default good-through for a new deduction: the end of this year (next year's, in December). */
+const yearEnd = (today: string) => `${Number(today.slice(0, 4)) + (today.slice(5, 7) === '12' ? 1 : 0)}-12-31`;
 
 /** W-4, DE 4 and per-paycheck deductions, used to work out take-home pay. */
 export default function TaxSettingsView() {
@@ -21,10 +25,13 @@ export default function TaxSettingsView() {
   const [testGross, setTestGross] = useState('');
   const [kids, setKids] = useState(0);
   const [others, setOthers] = useState(0);
+  /** The deduction getting a new amount, and the new amount and its start. */
+  const [changing, setChanging] = useState<{ id: string; amount: string; from: string } | null>(null);
+  const today = env.today;
   const year = parseDate(env.today)[0];
   const suggested = dependentCredits(kids, others, year);
   const dirty = JSON.stringify(draft) !== JSON.stringify(tax);
-  const invalid = draft.deductions.some((d) => !d.name.trim() || !(d.amount >= 0));
+  const invalid = draft.deductions.some((d) => !d.name.trim() || !(d.amount >= 0) || (!!d.from && !!d.until && d.until < d.from));
 
   const setFed = (patch: Partial<TaxSettings['federal']>) => setDraft({ ...draft, federal: { ...draft.federal, ...patch } });
   const setCa = (patch: Partial<TaxSettings['california']>) => setDraft({ ...draft, california: { ...draft.california, ...patch } });
@@ -54,10 +61,27 @@ export default function TaxSettingsView() {
     .join(' · ');
   const ca = draft.california;
   const caSummary = [CA_STATUS[ca.filingStatus], plural(ca.allowances, 'allowance'), ca.extra > 0 && `+${money(ca.extra)}/check`].filter(Boolean).join(' · ');
-  const dedTotal = draft.deductions.reduce((s, d) => s + d.amount, 0);
-  const dedSummary = draft.deductions.length ? `${plural(draft.deductions.length, 'deduction')} · ${money(dedTotal)}/check` : 'None entered';
+  // Current (and starting later) vs past amounts: past ones stay saved so the paychecks they were taken from still use them.
+  const current = draft.deductions.filter((d) => !d.until || d.until >= today);
+  const past = draft.deductions.filter((d) => d.until && d.until < today).sort((a, b) => b.until!.localeCompare(a.until!));
+  const inUse = deductionsOn(draft.deductions, today);
+  const stale = inUse.filter((d) => d.reviewBy && d.reviewBy < today);
+  const dedTotal = inUse.reduce((s, d) => s + d.amount, 0);
+  const dedSummary = inUse.length ? `${plural(inUse.length, 'deduction')} · ${money(dedTotal)}/check${stale.length ? ` · ${stale.length} to update` : ''}` : 'None entered';
 
-  const test = Number(testGross) > 0 ? paycheckTaxes(Number(testGross), draft, { year }) : null;
+  /** Close the old amount the day before the new one starts, and add the new one (good through a year). */
+  const applyChange = () => {
+    if (!changing) return;
+    const old = draft.deductions.find((d) => d.id === changing.id);
+    const amount = n(changing.amount);
+    if (!old || !(amount >= 0) || !changing.from) return;
+    const next: PaycheckDeduction = { ...old, id: newId(), amount, from: changing.from, until: old.until && old.until >= changing.from ? old.until : undefined, reviewBy: yearAfter(changing.from) };
+    const closed = old.from && old.from >= changing.from ? null : { ...old, until: addDays(changing.from, -1) };
+    setDraft({ ...draft, deductions: [...draft.deductions.filter((d) => d.id !== old.id), ...(closed ? [closed] : []), next] });
+    setChanging(null);
+  };
+
+  const test = Number(testGross) > 0 ? paycheckTaxes(Number(testGross), draft, { year, date: today }) : null;
 
   return (
     <Fold card title="Taxes & deductions" summary={on ? `Take-home shown · ${dedSummary}${dirty ? ' · unsaved changes' : ''}` : 'Take-home off: gross pay only'}>
@@ -134,22 +158,69 @@ export default function TaxSettingsView() {
 
       <Fold title="Deductions per paycheck" summary={dedSummary}>
       <p className="muted small">Pre-tax: medical, dental, vision, FSA. Retirement: traditional 401(k). After-tax: life, disability, legal plans.</p>
-      {draft.deductions.map((d) => (
-        <div className="row deduction" key={d.id}>
-          <label>Name<input value={d.name} onChange={(e) => setDed(d.id, { name: e.target.value })} /></label>
-          <label>Amount<input type="number" inputMode="decimal" min="0" step="0.01" value={d.amount || ''} placeholder="0.00" onChange={(e) => setDed(d.id, { amount: n(e.target.value) })} /></label>
-          <label>
-            Type
-            <select value={d.type} onChange={(e) => setDed(d.id, { type: e.target.value as DeductionType })}>
-              <option value="pretax">Pre-tax</option>
-              <option value="retirement">Retirement</option>
-              <option value="aftertax">After-tax</option>
-            </select>
-          </label>
-          <button className="ghost" onClick={() => setDraft({ ...draft, deductions: draft.deductions.filter((x) => x.id !== d.id) })} aria-label={`Remove ${d.name || 'deduction'}`}>✕</button>
-        </div>
-      ))}
-      <button className="ghost" onClick={() => setDraft({ ...draft, deductions: [...draft.deductions, { id: newId(), name: '', amount: 0, type: 'pretax' }] })}>+ Add deduction</button>
+      <p className="muted small">
+        Insurance and benefit costs usually change once a year. Set <strong>Good through</strong> to when the amount may change; after that you'll be
+        reminded to update it (it keeps applying until you do). Use <strong>New amount</strong> when it changes: the old amount is kept for the
+        paychecks it was taken from.
+      </p>
+      {current.map((d) => {
+        const late = !!d.reviewBy && d.reviewBy < today && (!d.from || d.from <= today);
+        return (
+          <div className={`deduction-item${late ? ' late' : ''}`} key={d.id}>
+            <div className="row deduction">
+              <label>Name<input value={d.name} onChange={(e) => setDed(d.id, { name: e.target.value })} /></label>
+              <label>Amount<input type="number" inputMode="decimal" min="0" step="0.01" value={d.amount || ''} placeholder="0.00" onChange={(e) => setDed(d.id, { amount: n(e.target.value) })} /></label>
+              <label>
+                Type
+                <select value={d.type} onChange={(e) => setDed(d.id, { type: e.target.value as DeductionType })}>
+                  <option value="pretax">Pre-tax</option>
+                  <option value="retirement">Retirement</option>
+                  <option value="aftertax">After-tax</option>
+                </select>
+              </label>
+              <label>Good through<input type="date" value={d.reviewBy ?? ''} onChange={(e) => setDed(d.id, { reviewBy: e.target.value || undefined })} /></label>
+              <label>Ends (optional)<input type="date" value={d.until ?? ''} min={d.from} onChange={(e) => setDed(d.id, { until: e.target.value || undefined })} /></label>
+            </div>
+            <p className="small deduction-meta">
+              {d.from && <span className="muted">{d.from > today ? 'Starts' : 'Since'} {fmtDate(d.from, true)}. </span>}
+              {late && <span className="warn-text">Past its good-through date ({fmtDate(d.reviewBy!, true)}): check your payslip and update the amount, or move the date. </span>}
+              {!d.reviewBy && <span className="muted">No good-through date: you won't be reminded to check it. </span>}
+              <button type="button" className="code-link" onClick={() => setChanging({ id: d.id, amount: String(d.amount || ''), from: today })}>New amount…</button>
+              {' · '}
+              <button type="button" className="code-link" onClick={() => {
+                if (confirm(`Delete ${d.name || 'this deduction'}? Past paychecks lose it too. To stop it from now on, set Ends instead.`)) setDraft({ ...draft, deductions: draft.deductions.filter((x) => x.id !== d.id) });
+              }}>Delete</button>
+            </p>
+            {changing?.id === d.id && (
+              <div className="row deduction-change">
+                <label>New amount<input type="number" inputMode="decimal" min="0" step="0.01" value={changing.amount} onChange={(e) => setChanging({ ...changing, amount: e.target.value })} /></label>
+                <label>Starting with paychecks on<input type="date" value={changing.from} onChange={(e) => setChanging({ ...changing, from: e.target.value })} /></label>
+                <button className="ghost" onClick={applyChange} disabled={!changing.from || changing.amount === ''}>Use it</button>
+                <button className="ghost" onClick={() => setChanging(null)}>Cancel</button>
+              </div>
+            )}
+          </div>
+        );
+      })}
+      <button className="ghost" onClick={() => setDraft({ ...draft, deductions: [...draft.deductions, { id: newId(), name: '', amount: 0, type: 'pretax', reviewBy: yearEnd(today) }] })}>+ Add deduction</button>
+      {past.length > 0 && (
+        <Fold title="Past amounts" summary={plural(past.length, 'amount')}>
+          <p className="muted small">Kept so paychecks from those dates still work out the same. They don't apply to new paychecks.</p>
+          <table>
+            <thead><tr><th>Deduction</th><th className="num">Per check</th><th>Dates</th><th></th></tr></thead>
+            <tbody>
+              {past.map((d) => (
+                <tr key={d.id}>
+                  <td>{d.name}<div className="muted small">{d.type === 'pretax' ? 'Pre-tax' : d.type === 'retirement' ? 'Retirement' : 'After-tax'}</div></td>
+                  <td className="num">{money(d.amount)}</td>
+                  <td className="small">{d.from ? fmtDate(d.from, true) : 'Start'} – {fmtDate(d.until!, true)}</td>
+                  <td><button className="ghost" aria-label={`Delete ${d.name}`} onClick={() => confirm('Delete this past amount? Paychecks from those dates will be worked out without it.') && setDraft({ ...draft, deductions: draft.deductions.filter((x) => x.id !== d.id) })}>✕</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Fold>
+      )}
       <div className="row">
         <label>
           Imputed income per check
@@ -159,7 +230,7 @@ export default function TaxSettingsView() {
       <p className="muted small">Imputed income is taxable pay you don't receive, such as group-term life insurance. It's on your payslip.</p>
       </Fold>
 
-      {invalid && <p className="warn">Every deduction needs a name.</p>}
+      {invalid && <p className="warn">Every deduction needs a name, and an end date after its start.</p>}
       <div className="row-buttons">
         <button onClick={() => save()} disabled={!dirty || invalid}>Save</button>
         {dirty && tax && <button className="ghost" onClick={() => setDraft(tax)}>Undo changes</button>}

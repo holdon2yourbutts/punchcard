@@ -16,7 +16,7 @@ export function WithholdingDragNote({ gross, payDate, tax }: { gross: number; pa
   const periods = payPeriodsPaidIn(year);
   const { paychecks } = usePaychecks(periods[0].start, periods.length);
   if (!paychecks) return null;
-  const drag = withholdingDrag(gross, paychecks.map((c) => c.summary.gross), tax, year, periods.length);
+  const drag = withholdingDrag(gross, paychecks.map((c) => c.summary.gross), tax, year, periods.length, payDate);
   if (!drag || Math.abs(drag.extra) < 5) return null;
   const rate = `${(drag.yearRate * 100).toFixed(1)}%`;
   return (

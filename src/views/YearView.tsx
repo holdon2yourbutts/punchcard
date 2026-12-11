@@ -29,7 +29,7 @@ export default function YearView({ year: yearParam }: { year?: number }) {
   // Take-home per paycheck, in pay-date order so Social Security stops at the wage base.
   const takeHome = useMemo(() => {
     const t = takeHomeSettings(tax);
-    return t && paychecks ? paychecksTaxes(paychecks.map((c) => c.summary.gross), t, year) : null;
+    return t && paychecks ? paychecksTaxes(paychecks.map((c) => c.summary.gross), t, year, 24, paychecks.map((c) => c.payDate)) : null;
   }, [tax, paychecks, year]);
   const paidTakeHome = takeHome?.slice(0, paid.length) ?? [];
   const sum = (xs: TaxResult[], key: 'net' | 'totalTaxes') => xs.reduce((s, r) => s + r[key], 0);
