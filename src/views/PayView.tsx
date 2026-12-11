@@ -21,7 +21,7 @@ import { TREND_CHECKS } from '../data/useMoney';
 import { DepositCheck, WithholdingDragNote } from '../ui/PayExtras';
 
 export default function PayView({ period: periodParam }: { period?: string }) {
-  const { env, schedules, tax, budget, bank, bankPrefs, readOnly } = useUserData();
+  const { env, schedules, tax, budget, bank, bankPrefs, partner: readOnly } = useUserData();
   const current = getPayPeriod(env.today);
   const period = getPayPeriod(periodParam ?? env.today);
   const { paychecks, error } = usePaychecks(period.start, 1);

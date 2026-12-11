@@ -11,13 +11,16 @@ import type { LooseReceipt, Split, Splits } from '../engine/splits';
 import type { SharingSettings } from './sharing';
 
 export interface UserData {
-  /** Whose finances these are (the owner's, for a partner). */
+  /** The household: the owner's budget, bank settings, pay and schedule. */
   uid: string;
-  /** The signed-in account: Ask Claude chats and suggestions are kept under it. */
+  /** The signed-in person: their own bank, receipts, splits, chats and sharing settings are kept under it. */
   selfUid: string;
-  /** A partner's read-only view: every save is refused, and the app hides editing. */
-  readOnly: boolean;
-  /** The owner's sharing settings (null for a partner, who can't read them). */
+  /** The owner's partner is signed in: she edits the shared budget, not the owner's hours, schedules, pay or taxes. */
+  partner: boolean;
+  /** The other person in the household (null when nobody else has joined yet), and their first name. */
+  peerUid: string | null;
+  peerName: string;
+  /** This person's sharing settings: what of their own the other sees. */
   sharing: SharingSettings | null;
   /** First names for sharing ("Send to Jordan"): the owner's, and the signed-in person's. */
   ownerName: string;
@@ -44,7 +47,7 @@ export interface UserData {
   savePayslip: (periodStart: string, slip: Payslip | null) => Promise<void>;
   /** Balances and transactions from the connected bank, without accounts set to Ignore; null when none is connected (or not loaded yet). */
   bank: BankSnapshot | null;
-  /** The same with every account, for Bank connection settings. */
+  /** This person's own bank connection, every account (for Bank connection settings). */
   bankAll: BankSnapshot | null;
   bankPrefs: BankPrefs;
   /** Saves only the fields given; pass just what changed, never `{ ...bankPrefs }` (the server writes here too). */

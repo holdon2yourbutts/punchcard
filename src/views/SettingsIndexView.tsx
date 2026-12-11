@@ -27,12 +27,15 @@ const SCREENS: Record<SettingsSection, () => ReactNode> = {
   sharing: () => <SharingView />,
 };
 
+/** What a partner's Settings lists. */
+const PARTNER_SECTIONS: SettingsSection[] = ['personal', 'bank', 'dates', 'sharing'];
+
 /** Settings: a short list; each section opens on its own screen. */
 export default function SettingsIndexView({ section }: { section?: SettingsSection }) {
-  const { rates, tax, bank, budget, env, readOnly, sharing } = useUserData();
-  // A partner's Settings is just who shares with her.
-  if (readOnly) return <SharingView />;
-  if (section) return <FoldSolo.Provider value>{SCREENS[section]()}</FoldSolo.Provider>;
+  const { rates, tax, bank, budget, env, partner, sharing, peerName } = useUserData();
+  // A partner's Settings: her bank, sharing, and the household's personal info and dates (not the owner's pay or taxes).
+  const shown = (Object.keys(SECTION_LABELS) as SettingsSection[]).filter((s) => !partner || PARTNER_SECTIONS.includes(s));
+  if (section && shown.includes(section)) return <FoldSolo.Provider value>{SCREENS[section]()}</FoldSolo.Provider>;
 
   const next = (budget.dates ?? []).map((d) => nextOccurrence(d, env.today)).filter((d): d is string => !!d).sort()[0];
   const kids = budget.household?.kids.length ?? 0;
@@ -42,13 +45,13 @@ export default function SettingsIndexView({ section }: { section?: SettingsSecti
     paycheck: budget.paycheckDayEarly ? 'Deposited a day early' : 'Deposited on payday',
     taxes: tax?.showTakeHome !== false && tax ? 'Take-home shown' : 'Not set up: gross pay only',
     bank: !bank ? 'Not connected' : bank.revoked ? 'Needs reconnecting' : 'Connected',
-    sharing: sharing?.partnerEmail ? `With ${sharing.partnerEmail}` : 'Read-only view for your partner',
+    sharing: partner ? `With ${peerName}` : sharing?.partnerEmail ? `With ${sharing.partnerEmail}` : 'Share the budget with your partner',
     notifications: pushEnabledHere() ? 'On for this phone' : 'Bills, paychecks, missed punches',
     dates: budget.dates?.length ? `${budget.dates.length} date${budget.dates.length === 1 ? '' : 's'}${next ? ` · next ${fmtDate(next)}` : ''}` : 'Birthdays, anniversaries, holidays',
   };
   return (
     <ul className="nav-list card">
-      {(Object.keys(SECTION_LABELS) as SettingsSection[]).map((s) => (
+      {shown.map((s) => (
         <li key={s}>
           <a href={href({ view: 'settings', section: s })}>
             <span>

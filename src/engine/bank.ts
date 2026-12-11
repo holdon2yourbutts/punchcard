@@ -14,6 +14,8 @@ export interface BankAccount {
   available: number | null;
   /** When the bank last reported the balance (epoch seconds). */
   balanceDate: number;
+  /** The other person's account (from their shared copy): shown and counted, but theirs to manage. */
+  partner?: boolean;
 }
 
 export interface BankTxn {

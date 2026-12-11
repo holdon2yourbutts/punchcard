@@ -13,7 +13,7 @@ import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { accountsUrl, claimUrlFromToken, normalize, parseAccessUrl, SimplefinError } from './simplefin.js';
 import { anthropicKey, autoSort } from './ai.js';
-import { allowedEmails, isAllowed, parseAllowed, requireUser } from './access.js';
+import { allowedEmails, isAllowed, parseAllowed, requireMember } from './access.js';
 import { refreshShared } from './sharing.js';
 
 initializeApp();
@@ -59,7 +59,7 @@ async function fetchAndStore(uid, accessUrl) {
 
 /** Claims a setup token, keeps the Access URL server-side, and does the first refresh. */
 export const bankConnect = onCall(async (req) => {
-  const uid = requireUser(req);
+  const uid = await requireMember(req);
   try {
     const claimUrl = claimUrlFromToken(req.data?.setupToken);
     const res = await fetch(claimUrl, { method: 'POST', body: '' });
@@ -81,7 +81,7 @@ export const bankConnect = onCall(async (req) => {
 
 /** Refreshes now, unless the last refresh was under an hour ago. */
 export const bankSync = onCall(async (req) => {
-  const uid = requireUser(req);
+  const uid = await requireMember(req);
   // Check the cooldown and take a short lease in one transaction, so a second tap while this one runs is skipped.
   const claim = await db.runTransaction(async (tx) => {
     const secret = (await tx.get(secretRef(uid))).data();
@@ -105,7 +105,7 @@ export const bankSync = onCall(async (req) => {
 
 /** Forgets the Access URL and the saved bank data. (The app is also revoked in SimpleFIN Bridge by the user.) */
 export const bankDisconnect = onCall(async (req) => {
-  const uid = requireUser(req);
+  const uid = await requireMember(req);
   await Promise.all([secretRef(uid).delete(), snapshotRef(uid).delete()]);
   await refreshShared(db, uid);
   return { ok: true };
@@ -120,9 +120,10 @@ export const bankDailySync = onSchedule(
     for (const doc of secrets.docs) {
       const s = doc.data();
       if (!s.accessUrl || s.revoked) continue;
-      // Only accounts still on the allowed list (a connection made before the list existed is left alone).
+      // Only accounts still on the allowed list, or a partner someone on it shares with.
       const user = await getAuth().getUser(doc.id).catch(() => null);
-      if (!isAllowed(user, allowed)) continue;
+      const partner = user?.email && (await db.doc(`shares/${user.email.toLowerCase()}`).get()).exists;
+      if (!isAllowed(user, allowed) && !partner) continue;
       try {
         await fetchAndStore(doc.id, s.accessUrl);
       } catch (e) {
@@ -144,4 +145,4 @@ export { aiAdvisor, aiBill, aiCategorize, aiReceipt, aiSuggest } from './ai.js';
 // Push notifications: the hourly alerts and the test button.
 export { notifyHourly, notifyTest } from './notify.js';
 // Sharing with a partner (read-only).
-export { shareSet, shareUpdate } from './sharing.js';
+export { shareJoin, shareSet, shareUpdate } from './sharing.js';

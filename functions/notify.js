@@ -107,6 +107,8 @@ export const notifyHourly = onSchedule({ schedule: '23 * * * *', timeZone: 'Amer
   for (const uid of uids) {
     const user = await getAuth().getUser(uid).catch(() => null);
     if (!isAllowed(user, allowed)) continue;
+    // Alerts are worked out from the owner's household; a partner's phone isn't signed up for them yet.
+    if ((await db.doc(`members/${uid}`).get()).exists) continue;
     try {
       await notifyUser(db, uid);
     } catch (e) {

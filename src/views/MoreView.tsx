@@ -13,12 +13,12 @@ const LINKS: { to: Route; label: string; sub: string }[] = [
   { to: { view: 'settings' }, label: 'Settings', sub: 'Personal info, pay rate, taxes, bank, important dates' },
 ];
 
-/** A partner's More: the shared money pages, the dates you plan around, and who shares with her. */
+/** A partner's More: the household's money pages, and her own settings. */
 const PARTNER_LINKS: { to: Route; label: string; sub: string }[] = [
   { to: { view: 'flow' }, label: 'Cash flow', sub: 'Each month’s paychecks and bills, with the balance after each' },
   { to: { view: 'bills' }, label: 'Bills & income', sub: 'What repeats, and which paycheck pays it' },
-  { to: { view: 'transactions' }, label: 'Transactions', sub: 'From the shared accounts, with categories' },
-  { to: { view: 'settings' }, label: 'Sharing', sub: 'Shared with you, read-only' },
+  { to: { view: 'transactions' }, label: 'Transactions', sub: 'Yours and the shared accounts, with categories' },
+  { to: { view: 'settings' }, label: 'Settings', sub: 'Your bank, sharing, personal info, important dates' },
 ];
 
 /** Birthdays, anniversaries and holidays coming in the next year, read-only. */
@@ -46,7 +46,7 @@ function UpcomingDates() {
 /** Everything that isn't a tab. */
 export default function MoreView() {
   const { user, signOut } = useAuth();
-  const { readOnly, sharing } = useUserData();
+  const { partner: readOnly, sharing } = useUserData();
   return (
     <>
       <ul className="nav-list card">

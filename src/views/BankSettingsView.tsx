@@ -48,7 +48,9 @@ export default function BankSettingsView() {
     if (!confirm('Disconnect your bank? Punchcard forgets the access link and the downloaded balances and transactions.')) return;
     run('disconnect', async () => {
       await disconnectBank();
-      await saveBankPrefs({ checkingAccount: null, accountRoles: {} });
+      // Forget roles for this connection's accounts only (the other person's stay).
+      const mine = new Set((bank?.accounts ?? []).map((a) => a.id));
+      await saveBankPrefs({ checkingAccount: null, accountRoles: Object.fromEntries(Object.entries(bankPrefs.accountRoles ?? {}).filter(([id]) => !mine.has(id))) });
       return 'Disconnected. Also remove Punchcard from the apps list at bridge.simplefin.org.';
     });
   };

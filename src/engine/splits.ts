@@ -157,6 +157,8 @@ export interface LooseReceipt {
   paidWith?: string;
   /** Epoch ms. */
   saved: number;
+  /** The other person's receipt: counted in spending, theirs to edit. */
+  partner?: boolean;
 }
 
 /** How long after the receipt's date a waiting receipt can still find its charge. */

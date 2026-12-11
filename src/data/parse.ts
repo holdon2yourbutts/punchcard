@@ -163,6 +163,7 @@ export function budgetFromDoc(d: DocumentData | undefined): Budget {
       recurrence,
       earlyOnHolidays: x.earlyOnHolidays === true,
       dayEarly: x.dayEarly === true,
+      person: typeof x.person === 'string' && x.person ? x.person : undefined,
     }];
   });
   const setAsides = arr<DocumentData>(d?.setAsides).map((x, i): SetAside => ({ id: typeof x.id === 'string' ? x.id : `s${i}`, name: typeof x.name === 'string' ? x.name : '', amount: num(x.amount), account: x.account === 'savings' || x.account === 'everyday' ? x.account : undefined }));

@@ -23,7 +23,7 @@ const sameBill = (a: Bill, b: Bill) => JSON.stringify(billShape(a)) === JSON.str
 const shape = (b: Budget) =>
   JSON.stringify({
     bills: b.bills.map(billShape),
-    incomes: b.incomes.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), earlyOnHolidays: x.earlyOnHolidays, dayEarly: !!x.dayEarly })),
+    incomes: b.incomes.map((x) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), earlyOnHolidays: x.earlyOnHolidays, dayEarly: !!x.dayEarly, person: x.person ?? null })),
     setAsides: (b.setAsides ?? []).map((x) => ({ id: x.id, name: x.name, amount: x.amount, account: x.account ?? null })),
   });
 
@@ -89,7 +89,7 @@ function Actuals({ bill, onUse }: { bill: Bill; onUse: (amount: number) => void 
 }
 
 export default function BillsView() {
-  const { budget, saveBudget, env, bank, bankPrefs, readOnly } = useUserData();
+  const { budget, saveBudget, env, bank, bankPrefs, selfUid, peerUid, peerName, uid } = useUserData();
   const accounts = bank && !bank.revoked ? bank.accounts : [];
   const roles = accountRoles(bankPrefs, accounts);
   const hasBills = withRole(roles, accounts, 'bills').length > 0;
@@ -154,8 +154,11 @@ export default function BillsView() {
   const addIncome = () => {
     const id = newId();
     setFresh([...fresh, id]);
-    setDraft({ ...draft, incomes: [...draft.incomes, { id, name: '', amount: 0, recurrence: blank(), earlyOnHolidays: true, dayEarly: false }] });
+    setDraft({ ...draft, incomes: [...draft.incomes, { id, name: '', amount: 0, recurrence: blank(), earlyOnHolidays: true, dayEarly: false, person: peerUid ? selfUid : undefined }] });
   };
+  /** Whose an income is, when two people share the budget (unset = the household owner's). */
+  const people = peerUid ? [{ id: selfUid, label: 'You' }, { id: peerUid, label: peerName || 'Partner' }] : [];
+  const whose = (i: Income) => people.find((p) => p.id === (i.person ?? uid))?.label ?? '';
   const plural = (k: number, word: string) => `${k} ${word}${k === 1 ? '' : 's'}`;
   // Paid-off bills stay saved (for history and Ask Claude) but leave the list and the monthly costs.
   const running = draft.bills.filter((b) => !b.paidOff);
@@ -163,11 +166,10 @@ export default function BillsView() {
   const markPaidOff = (b: Bill) => setBill(b.id, { paidOff: today, recurrence: { ...b.recurrence, end: today } });
 
   return (
-    // A partner sees every bill and income but can't change them.
-    <fieldset className="plain" disabled={readOnly}>
+    <>
       <Fold card title="Bills" summary={`${plural(running.length, 'bill')} · ≈ ${money(perMonth(running))} a month`}>
         <p className="muted small">≈ {money(perMonth(running))} a month. Tick bills off as paid on Home.</p>
-        {!readOnly && <BillScan
+        {<BillScan
           today={today}
           onRead={(bill) => {
             setFresh([...fresh, bill.id]);
@@ -186,7 +188,7 @@ export default function BillsView() {
                 <select value={b.from ?? ''} onChange={(e) => setBill(b.id, { from: e.target.value || undefined })}>
                   <option value="">Not assigned</option>
                   {CHECK_SOURCES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-                  {draft.incomes.map((i) => <option key={i.id} value={i.id}>{i.name || 'New income'}</option>)}
+                  {draft.incomes.map((i) => <option key={i.id} value={i.id}>{i.name || 'New income'}{people.length ? ` (${whose(i)})` : ''}</option>)}
                 </select>
               </label>
               {(hasBills || hasCard) && (
@@ -246,9 +248,17 @@ export default function BillsView() {
           Money besides your paychecks, such as VA disability. Enter the amount that arrives. ≈ {money(perMonth(draft.incomes))} a month.
         </p>
         {draft.incomes.map((i) => (
-          <Fold key={i.id} title={i.name || 'New income'} summary={itemSummary(i.amount, i.recurrence, i)} open={fresh.includes(i.id)}>
+          <Fold key={i.id} title={i.name || 'New income'} summary={`${people.length ? `${whose(i)} · ` : ''}${itemSummary(i.amount, i.recurrence, i)}`} open={fresh.includes(i.id)}>
             <div className="row item-fields">
               <RecurrenceFields name={i.name} amount={i.amount} recurrence={i.recurrence} firstLabel="First payment" monthDays onChange={(p) => setIncome(i.id, p)} />
+              {people.length > 0 && (
+                <label>
+                  Whose
+                  <select value={i.person ?? uid} onChange={(e) => setIncome(i.id, { person: e.target.value })}>
+                    {people.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+                  </select>
+                </label>
+              )}
             </div>
             <label className="check">
               <input type="checkbox" checked={i.earlyOnHolidays} onChange={(e) => setIncome(i.id, { earlyOnHolidays: e.target.checked })} />
@@ -299,6 +309,6 @@ export default function BillsView() {
         onSave={save}
         onUndo={() => reset(budget)}
       />
-    </fieldset>
+    </>
   );
 }

@@ -20,7 +20,7 @@ const SOON_MAX = 6;
 
 /** A glance: four numbers that each open their page, what's due in the next two weeks, and anything needing attention. */
 export default function HomeView() {
-  const { env, tax, budget, bank, readOnly } = useUserData();
+  const { env, tax, budget, bank, partner } = useUserData();
   const mp = useMoney();
   const { today, safe, status, checking, repeating, coverage } = mp;
   const billsShort = !!coverage && coverage.short > 0;
@@ -65,7 +65,7 @@ export default function HomeView() {
 
   return (
     <>
-      {!readOnly && <InboxCard />}
+      {!partner && <InboxCard />}
       <div className="tiles">
         {safe ? (
           <a className="tile" href={href({ view: 'budget' })}>
@@ -86,7 +86,7 @@ export default function HomeView() {
           <a className="tile" href={href({ view: 'settings', section: 'bank' })}>
             <span className="tile-label">Free until payday</span>
             <strong className="muted">–</strong>
-            <span className="tile-sub">{readOnly ? 'Not shared with you' : bankOn ? 'Set your Everyday account' : 'Connect your bank'}</span>
+            <span className="tile-sub">{bankOn ? 'Set your Everyday account' : 'Connect your bank'}</span>
           </a>
         )}
 

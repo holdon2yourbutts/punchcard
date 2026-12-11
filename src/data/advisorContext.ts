@@ -119,6 +119,7 @@ function importantDatesContext(mp: ReturnType<typeof useMoney>, budget: Budget, 
 export function suggestionContext(...args: Parameters<typeof advisorContext>) {
   const c = advisorContext(...args);
   return {
+    ...('household' in c ? { household: c.household } : {}),
     payIs: c.payIs,
     accounts: c.accounts,
     safeToSpend: c.safeToSpend,
@@ -137,14 +138,28 @@ export function suggestionContext(...args: Parameters<typeof advisorContext>) {
   };
 }
 
+/** Who's asking, in a household of two: whose income and accounts are whose. */
+export interface AskingPerson {
+  /** The asker's uid, and the household owner's (whose pay and schedule the app tracks). */
+  self: string;
+  owner: string;
+  /** The other person's first name, when someone else shares the budget. */
+  peerName: string;
+  hasPeer: boolean;
+}
+
 export function advisorContext(
   mp: ReturnType<typeof useMoney>,
   budget: Budget,
   bank: BankSnapshot | null,
   prefs: BankPrefs,
   work: { env: DayEnv; upcoming: Paycheck[] | null },
+  asking?: AskingPerson,
 ) {
   const { today, safe, status, plan, repeating, monthChecks, trendChecks, amountOf, valueOf } = mp;
+  const two = !!asking?.hasPeer;
+  const other = asking?.peerName || 'their partner';
+  const whoseIncome = (person: string | undefined) => ((person ?? asking?.owner) === asking?.self ? 'you' : other);
   const bankOn = !!bank && !bank.revoked;
   const cleared = (b: BillDue) => mp.billMatches.has(billKey(b.bill.id, b.due));
   const missed = (b: BillDue) => bankOn && notSeen(b, cleared(b), today);
@@ -190,6 +205,7 @@ export function advisorContext(
     accounts: bankOn
       ? bank.accounts.map((a) => ({
           name: scrubNumbers(a.name),
+          ...(two ? { whose: a.partner ? other : 'you' } : {}),
           role: ROLE_TEXT[mp.roles.get(a.id) ?? 'other'],
           balance: r(a.balance),
           ...(a.available !== null && a.available !== a.balance ? { available: r(a.available) } : {}),
@@ -284,7 +300,21 @@ export function advisorContext(
           },
         }
       : {}),
-    otherIncome: budget.incomes.map((i) => ({ name: i.name, amount: r(i.amount), often: freq(i.recurrence.frequency) })),
+    ...(two
+      ? {
+          household: {
+            note: `A two-person household: "you" is the person asking, and ${other} shares the budget. Bills, budgets and plans are shared. Accounts and income say whose they are; only accounts each chose to share are listed. The paychecks and work hours are ${asking!.owner === asking!.self ? 'yours' : `${other}'s`}.`,
+          },
+        }
+      : {}),
+    otherIncome: budget.incomes.map((i) => ({
+      name: i.name,
+      amount: r(i.amount),
+      often: freq(i.recurrence.frequency),
+      ...(two ? { whose: whoseIncome(i.person) } : {}),
+      ...(i.recurrence.end ? { until: i.recurrence.end } : {}),
+      ...(i.recurrence.start > today ? { starts: i.recurrence.start } : {}),
+    })),
     setAsides: (budget.setAsides ?? []).filter((s) => s.amount > 0).map((s) => ({ name: s.name, perMonth: r(s.amount), keptIn: setAsideAccount(s, mp.savingsAccounts.length > 0) })),
     spending: status
       ? {

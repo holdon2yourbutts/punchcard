@@ -24,7 +24,7 @@ import TabIcon from './ui/TabIcon';
 import QuoteSplash from './ui/QuoteSplash';
 import './App.css';
 import { listenForPushTaps, refreshPush } from './data/push';
-import { watchShareFor, type Share } from './data/sharing';
+import { joinHousehold, watchShareFor, type Share } from './data/sharing';
 
 export default function App() {
   if (!firebaseConfigured) {
@@ -247,6 +247,11 @@ function Shell() {
   const asked = useRoute();
   const uid = user?.uid;
   const share = useShare(user === undefined ? undefined : user?.emailVerified ? user.email : null);
+  // Her app links her account to the owner's household (so the owner can see what she shares). Safe to repeat.
+  const joined = share?.owner;
+  useEffect(() => {
+    if (joined) joinHousehold().catch((e) => console.error('joining the household failed', e));
+  }, [joined]);
   // Tapping a notification while the app is open goes to its screen; each launch keeps this phone's push token fresh.
   useEffect(() => listenForPushTaps(), []);
   useEffect(() => {
@@ -268,12 +273,12 @@ function Shell() {
       </header>
       {!partner && isWork(route.view) && <WorkSwitcher route={route} />}
       {/* key: a different user gets fresh state with none of the previous user's data */}
-      {share && <p className="shared-banner">Viewing {share.ownerEmail || 'shared'} finances · read-only</p>}
+      {share && <p className="shared-banner">Household with {firstName(share.ownerName, share.ownerEmail)}</p>}
       <UserDataProvider
         key={`${user.uid}:${share?.owner ?? ''}`}
         uid={share?.owner ?? user.uid}
         selfUid={user.uid}
-        readOnly={!!share}
+        partner={!!share}
         ownerName={share ? firstName(share.ownerName, share.ownerEmail) : firstName(user.displayName, user.email)}
         selfName={firstName(user.displayName, user.email)}
       >

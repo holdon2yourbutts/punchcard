@@ -114,7 +114,10 @@ const drafts = new Map<string, string>();
  */
 export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof useMoney>; onClose: () => void }) {
   // Chats and suggestions belong to whoever is signed in (a partner has her own, private ones).
-  const { selfUid: uid, uid: ownerUid, readOnly, ownerName, selfName, env, budget, saveBudget, bank, bankPrefs, saveBankPrefs } = useUserData();
+  const { selfUid: uid, uid: ownerUid, partner: readOnly, ownerName, selfName, peerUid, peerName, env, budget, saveBudget, bank, bankPrefs, saveBankPrefs } = useUserData();
+  /** Who's asking, so Claude knows whose income and accounts are whose. */
+  const asking = { self: uid, owner: ownerUid, peerName, hasPeer: !!peerUid };
+
   // This pay period and the next, with what's logged, for the shifts coming up.
   const { paychecks: upcoming } = usePaychecks(mp.today, 2);
   const [start] = useState(() => openChat(uid));
@@ -216,7 +219,7 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
     const key = `${uid}|${basis}`;
     if (!ready || suggested?.basis === basis || suggestAsked.has(key)) return;
     suggestAsked.add(key);
-    suggestQuestions(suggestionContext(mp, budget, bank, bankPrefs, { env, upcoming }), suggested?.items ?? [])
+    suggestQuestions(suggestionContext(mp, budget, bank, bankPrefs, { env, upcoming }, asking), suggested?.items ?? [])
       .then((r) => (r.suggestions.length ? saveSuggestions(uid, { basis, items: r.suggestions, made: Date.now() }) : undefined))
       .catch((e) => console.error('suggestions not made', e));
     // Made from whatever the numbers are once loaded; later changes wait for tomorrow (or a dates change).
@@ -238,7 +241,7 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
     const id = chatId;
     const p: Promise<Outcome> = askAdvisor(
       next.map(({ role, text: t }) => ({ role, text: t })),
-      advisorContext(mp, budget, bank, bankPrefs, { env, upcoming }),
+      advisorContext(mp, budget, bank, bankPrefs, { env, upcoming }, asking),
       confirmed,
     )
       .then((a): Outcome => {
@@ -441,14 +444,16 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
                 </table>
                 {t.applied?.includes('budgets') ? (
                   <p className="status saved small">✓ Budgets applied</p>
-                ) : readOnly ? (
-                  sent.has(`${chatId}:${i}:budget`) ? (
-                    <p className="status saved small">✓ Sent to {ownerName} to review</p>
-                  ) : (
-                    <button type="button" disabled={sending} onClick={() => sendToThem(i, 'budget')}>Send to {ownerName} for review</button>
-                  )
                 ) : (
-                  <button type="button" onClick={() => applyBudgets(i, t.budgets!)}>Apply these budgets</button>
+                  <div className="row-buttons">
+                    <button type="button" onClick={() => applyBudgets(i, t.budgets!)}>Apply these budgets</button>
+                    {/* A partner can also ask the owner first. */}
+                    {readOnly && (sent.has(`${chatId}:${i}:budget`) ? (
+                      <span className="status saved small">✓ Sent to {ownerName}</span>
+                    ) : (
+                      <button type="button" className="ghost" disabled={sending} onClick={() => sendToThem(i, 'budget')}>Send to {ownerName} for review</button>
+                    ))}
+                  </div>
                 )}
               </div>
             )}
@@ -460,8 +465,6 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
                 </p>
                 {t.applied?.includes('goal') ? (
                   <p className="status saved small">✓ Added to set-asides ({money(t.goal.monthly)} a month)</p>
-                ) : readOnly ? (
-                  <p className="muted small">Shared finances are read-only: the account owner can apply this from their phone.</p>
                 ) : (
                   <button type="button" onClick={() => applyGoal(i, t.goal!)}>Add as a set-aside, {money(t.goal.monthly)}/month</button>
                 )}
@@ -483,8 +486,6 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
                 </table>
                 {t.applied?.includes('bills') ? (
                   <p className="status saved small">✓ Applied. See the monthly plan, or change it in Bills &amp; Income.</p>
-                ) : readOnly ? (
-                  <p className="muted small">Shared finances are read-only: the account owner can apply this from their phone.</p>
                 ) : (
                   <button type="button" onClick={() => applyBills(i, t.billPlan!)}>Pay bills from these paychecks</button>
                 )}

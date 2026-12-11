@@ -10,7 +10,7 @@ import ReceiptScan from '../ui/ReceiptScan';
 import SplitEditor from '../ui/SplitEditor';
 import { isOffBank, offBankEntries, resolveSplits, type Split } from '../engine/splits';
 import ReceiptsList from '../ui/ReceiptsList';
-import { hiddenFromPartner, updateSharing, vendorsHiding } from '../data/sharing';
+import { hiddenFromPartner, ownTransactions, updateSharing, vendorsHiding } from '../data/sharing';
 
 const ALL = '';
 const NEW = '__new__';
@@ -28,9 +28,11 @@ const categoryMode = (pick: string) => pick !== UNLINK && !pick.startsWith(BILL)
  * future) follows, or link them to a bill so the bill shows what was actually paid.
  */
 export default function TransactionsView({ category }: { category?: string }) {
-  const { bank, bankPrefs, saveBankPrefs, budget, splits, receipts, readOnly, sharing } = useUserData();
+  const { bank, bankPrefs, saveBankPrefs, budget, splits, receipts, sharing, partner: isPartner, peerName } = useUserData();
   /** Sharing with a partner: transactions can be hidden from her (only in accounts she can see). */
-  const partner = sharing?.partnerEmail ?? null;
+  const partner = isPartner || sharing?.partnerEmail ? peerName || 'your partner' : null;
+  /** This person's own transactions: theirs to hide, split or attach receipts to (the other's are theirs). */
+  const ownIds = new Set(ownTransactions(bank).map((t) => t.id));
   const isHiddenTxn = (t: BankTxn) => !!sharing && hiddenFromPartner(t, sharing.hiddenTxns);
   /** Hidden because of its vendor (Hide Vendor), rather than one by one. */
   const vendorHidden = (t: BankTxn) => !!sharing && vendorsHiding(t, sharing.hiddenVendors).length > 0;
@@ -54,14 +56,14 @@ export default function TransactionsView({ category }: { category?: string }) {
       <section className="card">
         <a className="back-link" href={href({ view: 'home' })}>‹ Home</a>
         <h2>Transactions</h2>
-        {readOnly ? <p className="muted">No bank accounts are shared with you yet.</p> : <p className="muted">
+        {<p className="muted">
           Connect your bank in <a href={href({ view: 'settings', section: 'bank' })}>Settings → Bank</a> to see transactions here.
         </p>}
       </section>
     );
   }
 
-  const accountName = new Map(bank.accounts.map((a) => [a.id, a.name]));
+  const accountName = new Map(bank.accounts.map((a) => [a.id, a.partner ? `${a.name} (${peerName || 'partner'})` : a.name]));
   const categories = categoryList(bankPrefs);
   const q = search.trim().toLowerCase();
   const links = bankPrefs.billLinks;
@@ -93,7 +95,6 @@ export default function TransactionsView({ category }: { category?: string }) {
   const splitTxn = splitting ? bank.transactions.find((t) => t.id === splitting) : undefined;
 
   const toggle = (id: string) => {
-    if (readOnly) return;
     const next = new Set(selected);
     if (next.has(id)) next.delete(id);
     else next.add(id);
@@ -224,9 +225,9 @@ export default function TransactionsView({ category }: { category?: string }) {
         </div>
         <p className="muted small">
           {shown.length} transaction{shown.length === 1 ? '' : 's'}
-          {out > 0 && ` · ${money(out)} out`} · last 60 days.{readOnly ? '' : ` Tap transactions to select them, then set a category or the bill they pay${partner ? ', or hide them from your partner' : ''}.`}
+          {out > 0 && ` · ${money(out)} out`} · last 60 days.{` Tap transactions to select them, then set a category or the bill they pay${partner ? ', or hide them from your partner' : ''}.`}
         </p>
-        {!readOnly && bankPrefs.autoSorted && bankPrefs.autoSorted.items.length > 0 && (
+        {bankPrefs.autoSorted && bankPrefs.autoSorted.items.length > 0 && (
           <AutoSortedNote
             sorted={bankPrefs.autoSorted}
             onUndo={(keyword) => {
@@ -237,14 +238,14 @@ export default function TransactionsView({ category }: { category?: string }) {
             onDismiss={() => saveBankPrefs({ autoSorted: null }).catch(() => setError("Couldn't save. Check your connection and try again."))}
           />
         )}
-        {!readOnly && (
+        {(
           <>
             <ClaudeCategorize txns={bank.transactions} onDone={(m) => { setError(''); setMessage(m); }} />
             <ReceiptScan onDone={(m) => { setError(''); setMessage(m); }} />
             <ReceiptsList onDone={(m) => { setError(''); setMessage(m); }} />
           </>
         )}
-        {!readOnly && splitTxn && (
+        {splitTxn && (
           <SplitEditor
             key={splitTxn.id}
             txn={splitTxn}
@@ -293,7 +294,7 @@ export default function TransactionsView({ category }: { category?: string }) {
             </summary>
             <ul className="txnlist">
               {d.items.map(({ t, category: c, source, keyword: k, link, split }) => (
-                <TxnRow key={t.id} t={t} split={split} category={c} source={source} keyword={k} bill={link ? `${billName.get(link.bill) ?? 'Removed bill'} · due ${fmtDate(link.due)}` : undefined} account={accountName.get(t.account) ?? ''} checked={selected.has(t.id)} similar={tinted.has(t.id)} onToggle={() => toggle(t.id)} readOnly={readOnly} hidden={partner ? (vendorHidden(t) ? 'vendor' : isHiddenTxn(t) ? 'one' : false) : false} />
+                <TxnRow key={t.id} t={t} split={split} category={c} source={source} keyword={k} bill={link ? `${billName.get(link.bill) ?? 'Removed bill'} · due ${fmtDate(link.due)}` : undefined} account={accountName.get(t.account) ?? ''} checked={selected.has(t.id)} similar={tinted.has(t.id)} onToggle={() => toggle(t.id)} hidden={partner ? (vendorHidden(t) ? 'vendor' : isHiddenTxn(t) ? 'one' : false) : false} />
               ))}
             </ul>
           </details>
@@ -348,7 +349,7 @@ export default function TransactionsView({ category }: { category?: string }) {
                 )}
               </div>
             )}
-            {chosen.length === 1 && chosen[0].amount < 0 && (
+            {chosen.length === 1 && chosen[0].amount < 0 && ownIds.has(chosen[0].id) && (
               <p className="small">
                 <button type="button" className="code-link" onClick={() => { setSplitting(chosen[0].id); setSelected(new Set()); setPick(''); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>
                   {resolved.has(chosen[0].id) ? 'Edit this charge’s split…' : 'Split this charge across categories…'}
@@ -357,7 +358,7 @@ export default function TransactionsView({ category }: { category?: string }) {
             )}
             <div className="row-buttons">
               <button onClick={apply} disabled={!pick}>Apply</button>
-              {partner && (() => {
+              {partner && chosen.every((t) => ownIds.has(t.id)) && (() => {
                 const anyHidden = chosen.some(isHiddenTxn);
                 const covering = [...new Set(chosen.flatMap((t) => vendorsHiding(t, sharing!.hiddenVendors)))];
                 return (
@@ -382,9 +383,7 @@ export default function TransactionsView({ category }: { category?: string }) {
   );
 }
 
-function TxnRow({ t, split, category, source, keyword, bill, account, checked, similar, onToggle, readOnly = false, hidden = false }: {
-  /** A partner's view: nothing to select. */
-  readOnly?: boolean;
+function TxnRow({ t, split, category, source, keyword, bill, account, checked, similar, onToggle, hidden = false }: {
   /** Hidden from the partner (shown only to the owner): by itself, or with every transaction from its vendor. */
   hidden?: false | 'one' | 'vendor';
   keyword?: string;
@@ -403,7 +402,7 @@ function TxnRow({ t, split, category, source, keyword, bill, account, checked, s
   return (
     <li className={checked ? 'selected' : similar ? 'similar' : ''}>
       <label className="txn">
-        <input type="checkbox" checked={checked} onChange={onToggle} disabled={readOnly || isOffBank(t)} hidden={readOnly} title={isOffBank(t) ? 'Paid outside your bank accounts: open it under the receipts above' : undefined} />
+        <input type="checkbox" checked={checked} onChange={onToggle} disabled={isOffBank(t)} title={isOffBank(t) ? 'Paid outside your bank accounts: open it under the receipts above' : undefined} />
         <span className="flow-main">
           <span className="flow-label">{t.description}</span>
           <span className="muted small">

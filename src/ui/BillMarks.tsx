@@ -10,7 +10,7 @@ import { useUserData } from '../data/userData';
  * - marked not paid: paid now, or undo.
  */
 export default function BillMarks({ b, missed = false, assumed = false, overdue = false }: { b: BillDue; missed?: boolean; assumed?: boolean; overdue?: boolean }) {
-  const { budget, saveBudget, readOnly } = useUserData();
+  const { budget, saveBudget } = useUserData();
   const [error, setError] = useState('');
   const save = (next: typeof budget) => {
     setError('');
@@ -23,7 +23,6 @@ export default function BillMarks({ b, missed = false, assumed = false, overdue 
   const notPaid = () => save(setUnpaid(budget, b.bill.id, b.due, true));
   const clear = () => save(setUnpaid(budget, b.bill.id, b.due, false));
 
-  if (readOnly) return null;
   let buttons: [string, () => void][] = [];
   if (b.unpaid) buttons = [['Paid now', paid], ['Undo', clear]];
   else if (missed) buttons = [['It went through', paid], ["Didn't go through", notPaid]];

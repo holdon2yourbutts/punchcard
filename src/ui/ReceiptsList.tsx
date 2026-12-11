@@ -10,7 +10,9 @@ import ReceiptScan from './ReceiptScan';
  * Open one to change its categories, attach it to a charge, mark how it was paid, or delete it.
  */
 export default function ReceiptsList({ onDone }: { onDone: (message: string) => void }) {
-  const { receipts, env } = useUserData();
+  const { receipts: all, env } = useUserData();
+  // This person's own receipts (the other's count in spending but are theirs to edit).
+  const receipts = all.filter((r) => !r.partner);
   const [open, setOpen] = useState<string | null>(null);
   if (!receipts.length) return null;
   const waiting = receipts.filter((r) => r.status === 'waiting');

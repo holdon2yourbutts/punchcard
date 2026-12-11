@@ -19,7 +19,8 @@ import { getFirestore } from 'firebase-admin/firestore';
 import { logger } from 'firebase-functions';
 import { defineSecret } from 'firebase-functions/params';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
-import { requireMember, requireUser } from './access.js';
+import { requireMember } from './access.js';
+import { householdOf } from './sharing.js';
 import { assignCategory, categoryList, categoryOf, hasKeyword, merchantGroups, usableKeyword } from './lib/shared.js';
 
 export const anthropicKey = defineSecret('ANTHROPIC_API_KEY');
@@ -141,7 +142,7 @@ Return a suggestion for each group whose category should be set or changed. Leav
 - "Not spending" is for money that moves rather than gets spent: transfers between their own accounts, credit card payments, and moves to savings or investments.`;
 
 export const aiCategorize = onCall({ secrets: [anthropicKey], timeoutSeconds: 180, memory: '512MiB' }, async (req) => {
-  const uid = requireUser(req);
+  const uid = await requireMember(req);
   const d = req.data ?? {};
   const categories = (Array.isArray(d.categories) ? d.categories : []).map((c) => str(c, 40)).filter(Boolean).slice(0, 40);
   const groups = (Array.isArray(d.groups) ? d.groups : []).slice(0, MAX_GROUPS).map((g) => ({
@@ -202,7 +203,8 @@ export function pickRules(suggestions, txns, choices) {
  */
 export async function autoSort(uid) {
   const db = getFirestore();
-  const prefsRef = db.doc(`users/${uid}/config/bank`);
+  // Categories are the household's (the owner's config/bank); the transactions are this person's own bank.
+  const prefsRef = db.doc(`users/${await householdOf(db, uid)}/config/bank`);
   const [snap, prefsDoc] = await Promise.all([db.doc(`users/${uid}/bank/snapshot`).get(), prefsRef.get()]);
   const prefs = prefsDoc.data() ?? {};
   if (prefs.autoSort === false) return 0;
@@ -298,7 +300,7 @@ const ADVISOR_SCHEMA = {
   additionalProperties: false,
 };
 
-const ADVISOR_SYSTEM = `You are the budgeting advisor inside Punchcard, a pay and budget app used by one person. The app computed the snapshot of their finances below from their bank, bills and pay schedule; treat it as the truth and don't invent figures. If something you need isn't in it, say what's missing or ask.
+const ADVISOR_SYSTEM = `You are the budgeting advisor inside Punchcard, a pay and budget app used by one person or by a couple who share a household budget. The app computed the snapshot of their finances below from their bank, bills and pay schedule; treat it as the truth and don't invent figures. If something you need isn't in it, say what's missing or ask.
 
 How their money works: paychecks land twice a month (around the 5th and the 20th) for hourly work on a rotating schedule. Base pay is dependable; overtime varies, so build plans on base pay and treat overtime as extra, or as a deliberate choice to reach a goal faster. "safeToSpend" (shown in the app as "Free until payday", with "perDay" as the daily amount) is their Everyday account minus credit card payments due before the next payday ("cardPaymentsBeforePayday"; see "creditCards" for each card's balance, due date, estimated statement balance and what they pay), minus bills it pays before the next payday, minus what their budgets still need until then, plus other income landing before payday; call it "free until payday" when you mention it.
 
@@ -329,6 +331,7 @@ What to do:
 - Paying bills from paychecks: each bill has a "nextDue" date and "paidFrom" (check1 = the paycheck around the 5th, check2 = around the 20th, or an other-income id); "forecast.months[].paychecks" gives the exact dates each check lands. A bill should come out of the most recent paycheck that lands before it's due, so the money is there in time: a bill due the 1st–4th comes from the previous month's 20th check, one due between the 5th and 19th from the 5th check, one due the 20th or later from the 20th check. Then balance the two: if one paycheck carries much more than the other, move bills whose due dates allow it, or say how much to hold back from the lighter check for the heavier one. When a bill comes due before the check that should cover it lands (e.g. rent on the 1st paid from the 20th check), say how much to keep in checking from that check. For "how much should I save for next month's bills", add up next month's bills by which check covers them, and point out any month in the forecast with a large yearly bill to start saving for early (amount ÷ paychecks until then).
 - Moving money between accounts: when they ask how much to move from a check, use "accountPlan". Bills fund at their monthly amount (a yearly bill is 1/12 each month) so the Bills account builds up ahead of big bills; when the Bills account is new or short, say how much to move in now to catch up, and suggest a small cushion (about half a month of its bills) once it's caught up. If a check's move would leave too little in Everyday for spending until the next check, say so and suggest moving a bill to the other check. Suggest recurring transfers dated the day each check lands. They can change which account a bill comes out of on Bills & income, and set roles in Settings → Bank connection.
 - The snapshot includes their recent transactions (about 90 days, one per line). Use them to answer specific questions (what they spent at a place, what a charge was, how often they eat out) and to point at real merchants when suggesting cuts. Totals by category are already worked out in "spending": use those rather than adding up lines yourself. Card and account numbers are blanked out; don't ask for them.
+- A two-person household ("household.note" in the snapshot): the person asking is "you"; their partner shares the bills, budgets and plans. Each account and income says whose it is, and only accounts each chose to share are listed, so plan with what's there and don't guess at the rest. When planning how to move money for a goal, use both people's income and the listed balances, say whose money each step uses (e.g. "from Sam's VA Education payment"), and keep in mind income with an end date ("until") stops then. Bills paid from an income ("paidFrom" set to an income id) are covered by that person's money.
 - "household" (when filled in) is who they support: their age, relationship, children with ages, other dependents, and notes in their words. Plan with it: children mean a bigger emergency fund and that life and disability insurance matter (mention them when relevant, not every answer); expect costs to change with age (diapers and formula, then childcare or preschool, school costs, activities) and flag the next change before it hits; a baby on the way ("due in N months") is a reason to build savings and plan for leave. If the partner has income the app doesn't see, the app's figures (safe to spend, forecast, free per paycheck) cover only their pay and accounts. "partnerTakeHomePerMonth", when given, is about what the partner brings home a month: use it for household-level questions (what the family can afford or save, the emergency fund for the household, splitting costs like childcare), say when you're counting it, and keep plans that rely on the app's accounts based on their own money unless they say the partner's pay goes into them. Without an amount, say the plan covers only what's in the app when that matters. Don't repeat their personal details back unnecessarily.
 - "receipts" lists items from receipts they scanned, with the categories the charge was split into. Use them for item-level questions (how much on diapers, formula, household supplies) and to suggest specific cuts or cheaper swaps (store brand, bulk, subscribe-and-save) with amounts. Receipts cover only what they scanned: when estimating a monthly total from them, say it's based on the receipts scanned and how many.
 - "importantDates" lists birthdays, anniversaries and holidays they spend on, with "paychecksBefore" (paychecks landing before the date). When they ask about one, plan the saving across those paychecks; if it's too close to save for comfortably, say what fits in the checks left or what to trim. If there's no amount, ask what they'd like to spend or suggest one from their budget.
@@ -397,7 +400,7 @@ const RECEIPT_SYSTEM = `You read a photo of a shopping receipt (or a screenshot 
 - Read the total actually charged. If you can't read items well, still return what you can and say so in note.`;
 
 export const aiReceipt = onCall({ secrets: [anthropicKey], timeoutSeconds: 180, memory: '512MiB' }, async (req) => {
-  const uid = requireUser(req);
+  const uid = await requireMember(req);
   const d = req.data ?? {};
   const image = typeof d.image === 'string' ? d.image : '';
   const mediaType = ['image/jpeg', 'image/png', 'image/webp'].includes(d.mediaType) ? d.mediaType : 'image/jpeg';
@@ -467,7 +470,7 @@ const BILL_SYSTEM = `You read a photo of a bill that came in the mail (or a scre
 const scrub = (s) => s.replace(/\b(?:\d[ -]?){5,}\b/g, '…').replace(/\s+/g, ' ').trim();
 
 export const aiBill = onCall({ secrets: [anthropicKey], timeoutSeconds: 120, memory: '512MiB' }, async (req) => {
-  const uid = requireUser(req);
+  const uid = await requireMember(req);
   const d = req.data ?? {};
   const image = typeof d.image === 'string' ? d.image : '';
   const mediaType = ['image/jpeg', 'image/png', 'image/webp'].includes(d.mediaType) ? d.mediaType : 'image/jpeg';

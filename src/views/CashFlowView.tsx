@@ -14,7 +14,7 @@ const MONTHS = 12;
 
 /** Each month's paychecks, other income and bills in date order, with the checking balance after each. */
 export default function CashFlowView() {
-  const { budget, saveBudget, readOnly } = useUserData();
+  const { budget, saveBudget } = useUserData();
   const mp = useMoney();
   const { today, y, m, monthName, amountOf, monthChecks, checking, billMatches, depositMatches, bankOn } = mp;
   const [error, setError] = useState('');
@@ -77,7 +77,7 @@ export default function CashFlowView() {
                         <input
                           type="checkbox"
                           checked={paid}
-                          disabled={readOnly || (r.bill.auto && !gone) || (!!clearedTxn && !r.bill.paid)}
+                          disabled={(r.bill.auto && !gone) || (!!clearedTxn && !r.bill.paid)}
                           onChange={() => togglePaid(r.bill!, !paid)}
                           aria-label={`${r.label} paid${clearedTxn ? ' (cleared at the bank)' : r.bill.auto ? ' by autopay' : ''}`}
                         />

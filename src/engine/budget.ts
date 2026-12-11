@@ -96,6 +96,8 @@ export interface Income {
   earlyOnHolidays: boolean;
   /** The bank posts the deposit a business day early (earlier still across a weekend or holiday). */
   dayEarly?: boolean;
+  /** Whose income it is (their uid); unset = the household owner's. */
+  person?: string;
 }
 
 export interface Budget {

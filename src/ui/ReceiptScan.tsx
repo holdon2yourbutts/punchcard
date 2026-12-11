@@ -11,6 +11,7 @@ import {
 } from '../engine/splits';
 import CostConfirm from './CostConfirm';
 import { fmtDate, money } from './format';
+import { ownTransactions } from '../data/sharing';
 
 /** Children under 6 (or on the way): Claude leans toward "Baby & kids" for kids' items. */
 const YOUNG_MONTHS = 72;
@@ -45,7 +46,8 @@ export default function ReceiptScan({ onDone, existing, onClose }: { onDone: (me
   const [how, setHow] = useState<How>(existing ? (existing.status === 'waiting' ? 'wait' : existing.status) : 'charge');
   const [paidWith, setPaidWith] = useState(existing?.paidWith ?? '');
 
-  const txns = useMemo(() => bank?.transactions ?? [], [bank]);
+  // Only this person's own charges: the other's are theirs to split.
+  const txns = useMemo(() => ownTransactions(bank), [bank]);
   const resolved = useMemo(() => resolveSplits(txns, splits), [txns, splits]);
   const youngKids = (budget.household?.kids ?? []).some((k) => monthsOld(k.birthday, env.today) < YOUNG_MONTHS);
   const categories = [...new Set([...categoryList(bankPrefs).filter((c) => c !== NOT_SPENDING), ...RECEIPT_EXTRA_CATEGORIES, ...items.map((i) => i.category)])];

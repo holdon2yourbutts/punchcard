@@ -34,7 +34,7 @@ const SAVE_DELAY_MS = 800;
 const DAY_TYPE_LABEL: Record<DayType, string> = { workday: 'Workday', dayOff1: '1st day off', dayOff2: '2nd day off' };
 
 export default function DayView({ date: dateParam }: { date?: string }) {
-  const { uid, env, rates, readOnly } = useUserData();
+  const { uid, env, rates, partner: readOnly } = useUserData();
   const date = dateParam ?? env.today;
   const prevDate = addDays(date, -1);
 

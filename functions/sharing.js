@@ -9,10 +9,16 @@
 //   users/{uid}/shared/bank         the bank snapshot with only shared accounts and without hidden transactions, plus
 //                                   the splits of what's left; the only bank data the partner can read
 //
-// The copy is rebuilt whenever the bank refreshes (index.js) or the owner changes what's shared.
+//   members/{partnerUid}            { owner, since } — the household link, written by shareJoin when her app opens;
+//                                   lets the owner read her shared copy (firestore.rules)
+//
+// A household of two: the owner's budget (bills, income, budgets, categories) is shared, and each person keeps their
+// own bank connection, receipts and splits. Each builds a shared copy of their bank for the other, with only the
+// accounts they switched on and without what they hid; the copy is rebuilt whenever their bank refreshes (index.js)
+// or they change what's shared.
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
-import { requireUser } from './access.js';
+import { requireMember, requireUser } from './access.js';
 import { hasKeyword } from './lib/shared.js';
 
 const sharingRef = (db, uid) => db.doc(`users/${uid}/config/sharing`);
@@ -51,10 +57,16 @@ export function sharedView(raw, sharing, splits = {}) {
   };
 }
 
-/** Rebuilds the partner's copy (or removes it when nothing is shared). */
+/** Whose household a user is in: the owner's uid for a partner, else their own. */
+export async function householdOf(db, uid) {
+  return (await db.doc(`members/${uid}`).get()).data()?.owner ?? uid;
+}
+
+/** Rebuilds this person's copy for the other one (or removes it when they share with no one). */
 export async function refreshShared(db, uid) {
   const sharing = (await sharingRef(db, uid).get()).data();
-  if (!sharing?.partnerEmail) {
+  const partOf = (await db.doc(`members/${uid}`).get()).exists;
+  if (!sharing?.partnerEmail && !partOf) {
     await sharedRef(db, uid).delete();
     return;
   }
@@ -75,7 +87,17 @@ export const shareSet = onCall(async (req) => {
     if (taken && taken.owner !== uid) throw new HttpsError('failed-precondition', 'Someone else already shares with that account.');
   }
   const old = await db.collection('shares').where('owner', '==', uid).get();
-  await Promise.all(old.docs.filter((d) => d.id !== email).map((d) => d.ref.delete()));
+  const leaving = old.docs.filter((d) => d.id !== email);
+  // Whoever is no longer shared with leaves the household: their link and their copy for the owner go.
+  for (const d of leaving) {
+    const member = d.data().partnerUid;
+    await d.ref.delete();
+    if (member) {
+      await db.doc(`members/${member}`).delete();
+      await refreshShared(db, member);
+    }
+  }
+  if (leaving.length) await sharingRef(db, uid).set({ partnerUid: FieldValue.delete(), partnerName: FieldValue.delete() }, { merge: true });
   if (email) {
     await db.doc(`shares/${email}`).set({ owner: uid, ownerEmail: req.auth.token.email ?? '', ownerName: String(req.auth.token.name ?? '').slice(0, 80), since: Date.now() });
     await sharingRef(db, uid).set({ partnerEmail: email }, { merge: true });
@@ -96,7 +118,8 @@ export const vendorKeyword = (v) =>
  * once it posts.
  */
 export const shareUpdate = onCall(async (req) => {
-  const uid = requireUser(req);
+  // Either of the two: each chooses what of their own the other sees.
+  const uid = await requireMember(req);
   const db = getFirestore();
   const d = req.data ?? {};
   const accounts = d.accounts && typeof d.accounts === 'object' ? Object.entries(d.accounts).filter(([id, on]) => typeof id === 'string' && typeof on === 'boolean').slice(0, 50) : [];
@@ -126,4 +149,24 @@ export const shareUpdate = onCall(async (req) => {
   await Promise.all(shares.docs.map((d) => d.ref.set({ ownerName: String(req.auth.token.name ?? '').slice(0, 80) }, { merge: true })));
   await refreshShared(db, uid);
   return { ok: true };
+});
+
+/**
+ * Her app calls this when it opens: links her account to the owner's household (members/{uid}), so the owner can read
+ * the copy she shares, and tells the owner her uid and name. Safe to call every time.
+ */
+export const shareJoin = onCall(async (req) => {
+  const uid = await requireMember(req);
+  const db = getFirestore();
+  const email = String(req.auth.token.email ?? '').toLowerCase();
+  const share = (await db.doc(`shares/${email}`).get()).data();
+  if (!share?.owner) throw new HttpsError('failed-precondition', 'Nothing is shared with this account.');
+  const name = String(req.auth.token.name ?? '').slice(0, 80);
+  await Promise.all([
+    db.doc(`members/${uid}`).set({ owner: share.owner, since: Date.now() }, { merge: true }),
+    db.doc(`shares/${email}`).set({ partnerUid: uid }, { merge: true }),
+    sharingRef(db, share.owner).set({ partnerUid: uid, partnerName: name }, { merge: true }),
+  ]);
+  await refreshShared(db, uid);
+  return { owner: share.owner };
 });
