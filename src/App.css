@@ -1,5 +1,10 @@
 *, *::before, *::after { box-sizing: border-box; }
 main { max-width: 720px; margin: 0 auto; padding: 12px 16px calc(32px + env(safe-area-inset-bottom)); }
+/* Nothing inside may widen the page: iOS Safari would zoom the whole layout out to fit it instead of scrolling.
+   clip (not hidden) keeps sticky bars working and doesn't make main a scroll box. */
+main.app { overflow-x: clip; }
+/* Fieldsets size to their widest content by default (a select's longest option), wider than a phone. */
+fieldset { min-width: 0; max-width: 100%; }
 h1 { font-size: 1.6rem; margin: 8px 0 16px; }
 h2 { font-size: 1rem; margin: 0 0 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 h3 { font-size: .85rem; margin: 16px 0 6px; color: var(--muted); font-weight: 600; }
@@ -21,7 +26,7 @@ a { color: var(--accent); }
 .row-buttons { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 label { display: flex; flex-direction: column; font-size: .8rem; color: var(--muted); gap: 4px; flex: 1 1 120px; min-width: 0; }
 input, select, button { font: inherit; font-size: 16px; min-height: 40px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
-input, select { width: 100%; min-width: 0; }
+input, select { width: 100%; min-width: 0; max-width: 100%; }
 /* iOS Safari gives time/date inputs a fixed minimum width and its own styling, so they overflow narrow layouts.
    Dropping the native appearance lets them shrink to their column like any other input. */
 input[type='time'], input[type='date'] { -webkit-appearance: none; appearance: none; display: block; min-width: 0; text-align: left; }

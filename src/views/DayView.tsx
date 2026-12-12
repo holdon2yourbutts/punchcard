@@ -34,7 +34,7 @@ const SAVE_DELAY_MS = 800;
 const DAY_TYPE_LABEL: Record<DayType, string> = { workday: 'Workday', dayOff1: '1st day off', dayOff2: '2nd day off' };
 
 export default function DayView({ date: dateParam }: { date?: string }) {
-  const { uid, env, rates, partner: readOnly } = useUserData();
+  const { uid, env, rates } = useUserData();
   const date = dateParam ?? env.today;
   const prevDate = addDays(date, -1);
 
@@ -158,8 +158,6 @@ export default function DayView({ date: dateParam }: { date?: string }) {
   return (
     <>
       {dateBar}
-      {/* A partner sees the day but can't change it. */}
-      <fieldset className="plain" disabled={readOnly}>
       {offlineBlank && !edited && (
         <p className="warn">No signal: nothing for this day is saved on this phone yet. If you logged it on another device, wait until you're back online before editing.</p>
       )}
@@ -312,7 +310,6 @@ export default function DayView({ date: dateParam }: { date?: string }) {
         </table>
         {result.warnings.map((w) => <p className="warn" key={w}>⚠ {w}</p>)}
       </section>
-      </fieldset>
     </>
   );
 }

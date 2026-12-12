@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { addDays, parseDate } from '../engine/dates';
 import { nextPaycheckPeriod, payPeriodsPaidIn } from '../engine/payPeriod';
-import { buildDay } from '../engine/period';
+import { buildDay, workCodes, workTimes } from '../engine/period';
 import { paychecksTaxes, takeHomeSettings } from '../engine/taxes';
 import { toMinutes } from '../engine/time';
 import { useMoney } from '../data/useMoney';
@@ -45,9 +45,9 @@ export default function PaychecksView() {
 
   const shifts = Array.from({ length: SHIFT_DAYS }, (_, i) => addDays(today, i)).map((date) => {
     const b = buildDay(date, days.records?.get(date), env);
-    const s = b.input.schedule;
-    const codes = [...new Set(b.input.entries.map((e) => e.code).filter(Boolean))];
-    return { date, works: b.input.dayType === 'workday' && !!s, s, codes, adjusted: b.overridden };
+    // As it'll be worked: the shift plus logged trades and overtime (STW, MOT…), minus time off (see workTimes).
+    const times = workTimes(b, env.ctx.codes);
+    return { date, works: times.length > 0, times, codes: workCodes(b), adjusted: b.overridden };
   });
   const what = mp.takeHome ? 'take-home' : 'before taxes';
 
@@ -101,7 +101,7 @@ export default function PaychecksView() {
                   <span className="muted small">{[...d.codes, d.adjusted ? 'adjusted' : ''].filter(Boolean).join(' · ')}</span>
                 )}
               </span>
-              <span className="flow-amount">{d.works && d.s ? `${clock(d.s.start)} – ${clock(d.s.end)}` : 'Off'}</span>
+              <span className="flow-amount">{d.works ? d.times.map((t) => `${clock(t.start)} – ${clock(t.end)}`).join(', ') : 'Off'}</span>
             </li>
           ))}
         </ul>

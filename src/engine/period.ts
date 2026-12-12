@@ -190,3 +190,21 @@ export function calculatePaychecks(periods: PayPeriod[], records: Map<string, Da
     return { period, payDate: getPayDate(period), days: inPeriod, premiums, summary: summarize(inPeriod, premiums) };
   });
 }
+
+/**
+ * When you're working on a day, for showing it (the schedule on Pay, upcoming shifts): your punches once you've
+ * punched; otherwise what the projection assumes, your shift plus every timed worked log entry (STW, MOT, VOT…),
+ * without your own shift on a full trade or a full day off. Time you're off (PTO windows, STO, LWOP) is taken out, so a
+ * shift you traded away shows as off. Overlapping and back-to-back stretches are joined.
+ */
+export function workTimes(d: BuiltDay, codes: PayCode[]): { start: string; end: string }[] {
+  const punched = d.input.punches.filter((p) => p.in && p.out);
+  if (!d.projected && punched.length) return punched.map((p) => ({ start: p.in, end: p.out }));
+  // Unpaid time (a traded-away shift) is time off too, for showing when you work.
+  const off = codes.map((c) => (c.kind === 'unpaid' ? { ...c, kind: 'nonworked' as const } : c));
+  const shift = d.input.dayType === 'workday' ? d.input.schedule : undefined;
+  return projectedPunches(shift, d.input.entries, off).map((p) => ({ start: p.in, end: p.out }));
+}
+
+/** The log codes on a day, for labels ("STW", "MOT", "PTO"), without plain REG. */
+export const workCodes = (d: BuiltDay): string[] => [...new Set(d.input.entries.map((e) => e.code.toUpperCase()).filter((c) => c && c !== 'REG'))];

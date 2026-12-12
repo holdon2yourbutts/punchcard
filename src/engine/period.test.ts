@@ -3,6 +3,7 @@ import { DEFAULT_LUNCH, DEFAULT_RULES } from './defaults';
 import { PAY_CODES } from './payCodes';
 import { nextPaycheckPeriod, payPeriodsPaidIn } from './payPeriod';
 import { buildDay, calculateDates, calculatePaychecks, type DayEnv } from './period';
+import { dayLabel } from '../ui/format';
 import { monthlyPremiums } from './premiums';
 import { rateOn } from './rates';
 import { resolveSchedules, type ScheduleDay } from './schedule';
@@ -215,5 +216,28 @@ describe('Supervisor shift premiums', () => {
     const [d] = calculateDates(['2026-12-06'], new Map([['2026-12-06', worked('03:00', '11:30')]]), early);
     expect(d.premiumPay).toBe(2 * 0.5 * 30);
     expect(d.scheduledPay).toBe(240 + 30);
+  });
+});
+
+describe('workTimes: when you work, logged trades and overtime included', () => {
+  const log = (...entries: DayRecord['entries']): DayRecord => ({ punches: [], entries });
+  const label = (date: string, r?: DayRecord) => dayLabel(buildDay(date, r, { ...env, today: '2026-12-01' }));
+
+  it('shows overtime on a day off', () => {
+    expect(label('2026-12-06', log({ code: 'MOT', start: '07:00', end: '15:30' }))).toBe('2nd day off · 07:00–15:30 MOT');
+  });
+  it('shows the traded shift instead of yours on a full trade', () => {
+    expect(label('2026-12-02', log({ code: 'STW', start: '06:00', end: '14:00' }))).toBe('06:00–14:00 STW');
+  });
+  it('joins overtime that runs on from the shift', () => {
+    expect(label('2026-12-02', log({ code: 'VOT', start: '22:30', end: '02:30' }))).toBe('14:00–02:30 VOT');
+  });
+  it('shows a shift you gave away as off', () => {
+    expect(label('2026-12-02', log({ code: 'STO', start: '14:00', end: '22:30' }))).toBe('Off · STO');
+  });
+  it('keeps the plain schedule, and punches once punched', () => {
+    expect(label('2026-12-02')).toBe('14:00–22:30');
+    expect(label('2026-12-05')).toBe('1st day off');
+    expect(dayLabel(buildDay('2026-12-02', worked('13:55', '22:40'), env))).toBe('13:55–22:40');
   });
 });
