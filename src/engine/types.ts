@@ -24,6 +24,11 @@ export interface DayInput {
   date: string; // YYYY-MM-DD (the date of the first punch)
   dayType: DayType;
   schedule?: { start: Clock; end: Clock };
+  /**
+   * The shift was set for this day ("Adjusted schedule today"): it's worked even alongside a full trade (STW, TTW),
+   * which otherwise replaces the day's shift.
+   */
+  adjusted?: boolean;
   punches: Punch[];
   entries: LogEntry[];
 }

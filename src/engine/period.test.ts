@@ -7,7 +7,7 @@ import { dayLabel } from '../ui/format';
 import { monthlyPremiums } from './premiums';
 import { rateOn } from './rates';
 import { resolveSchedules, type ScheduleDay } from './schedule';
-import type { DayRecord } from './types';
+import type { DayRecord, DayType } from './types';
 
 const W: ScheduleDay = { off: false, start: '14:00', end: '22:30' };
 const O: ScheduleDay = { off: true };
@@ -239,5 +239,35 @@ describe('workTimes: when you work, logged trades and overtime included', () => 
     expect(label('2026-12-02')).toBe('14:00–22:30');
     expect(label('2026-12-05')).toBe('1st day off');
     expect(dayLabel(buildDay('2026-12-02', worked('13:55', '22:40'), env))).toBe('13:55–22:40');
+  });
+});
+
+describe('an adjusted shift with a full trade (Dec 19: adjusted 13:30–22:00, STW 06:00–14:00)', () => {
+  const day = (punches: DayRecord['punches'] = [], dayType: DayType = 'workday'): DayRecord => ({
+    punches,
+    entries: [{ code: 'STW', start: '06:00', end: '14:00' }],
+    override: { dayType, schedule: { start: '13:30', end: '22:00' } },
+  });
+  const later = { ...env, today: '2026-12-01' };
+
+  it('projects both: the adjusted shift is worked too', () => {
+    const b = buildDay('2026-12-02', day(), later);
+    expect(b.input.punches).toEqual([{ in: '06:00', out: '22:00' }]);
+    expect(dayLabel(b)).toBe('06:00–22:00 STW');
+    const [c] = calculateDates(['2026-12-02'], new Map([['2026-12-02', day()]]), later);
+    expect(c.result.paidHours).toBeGreaterThan(14);
+  });
+  it('counts it on a day still marked as a day off', () => {
+    expect(dayLabel(buildDay('2026-12-05', day([], 'dayOff1'), later))).toBe('1st day off · 06:00–22:00 STW');
+  });
+  it('pays punched time in the adjusted shift, not just the trade', () => {
+    const rec = day([{ in: '06:00', out: '22:00' }]);
+    const [c] = calculateDates(['2026-12-02'], new Map([['2026-12-02', rec]]), env);
+    const stwOnly = calculateDates(['2026-12-02'], new Map([['2026-12-02', { ...rec, override: undefined }]]), env)[0];
+    expect(c.result.paidHours).toBeGreaterThan(stwOnly.result.paidHours + 7);
+  });
+  it('still replaces the plain schedule when nothing was adjusted', () => {
+    const b = buildDay('2026-12-02', { punches: [], entries: [{ code: 'STW', start: '06:00', end: '14:00' }] }, later);
+    expect(b.input.punches).toEqual([{ in: '06:00', out: '14:00' }]);
   });
 });

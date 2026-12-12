@@ -60,11 +60,14 @@ export function buildDay(date: string, record: DayRecord | null | undefined, env
   const projected = date >= env.today && !hasPunches(record) && (scheduledToWork || entries.length > 0);
   const unlogged = date < env.today && scheduledToWork && !hasLogged(record, env.ctx.codes);
 
+  // A shift set for this day (Adjusted schedule) is worked even with a full trade logged.
+  const adjusted = !!(o?.schedule && schedule);
   const input: DayInput = {
     date,
     dayType,
     schedule,
-    punches: projected ? projectedPunches(schedule, entries, env.ctx.codes) : (record?.punches ?? []).filter((p) => p.in && p.out),
+    ...(adjusted ? { adjusted } : {}),
+    punches: projected ? projectedPunches(schedule, entries, env.ctx.codes, adjusted) : (record?.punches ?? []).filter((p) => p.in && p.out),
     entries,
   };
   return { date, input, scheduled, projected, unlogged, overridden: !!o && (o.dayType !== undefined || o.schedule !== undefined) };
@@ -202,8 +205,9 @@ export function workTimes(d: BuiltDay, codes: PayCode[]): { start: string; end: 
   if (!d.projected && punched.length) return punched.map((p) => ({ start: p.in, end: p.out }));
   // Unpaid time (a traded-away shift) is time off too, for showing when you work.
   const off = codes.map((c) => (c.kind === 'unpaid' ? { ...c, kind: 'nonworked' as const } : c));
-  const shift = d.input.dayType === 'workday' ? d.input.schedule : undefined;
-  return projectedPunches(shift, d.input.entries, off).map((p) => ({ start: p.in, end: p.out }));
+  // An adjusted shift is worked whatever the day type says (as the projection counts it).
+  const shift = d.input.dayType === 'workday' || d.input.adjusted ? d.input.schedule : undefined;
+  return projectedPunches(shift, d.input.entries, off, !!d.input.adjusted).map((p) => ({ start: p.in, end: p.out }));
 }
 
 /** The log codes on a day, for labels ("STW", "MOT", "PTO"), without plain REG. */

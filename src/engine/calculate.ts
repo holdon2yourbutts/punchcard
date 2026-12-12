@@ -108,7 +108,8 @@ export function calculateDay(day: DayInput, ctx: CalcContext): DayResult {
   }
 
   // A full shift trade (STW) is worked in place of your own shift, so your schedule doesn't count that day.
-  const replaced = entries.some((e) => e.code.replacesSchedule) || flat.some((e) => e.code.replacesSchedule);
+  // A full trade replaces the scheduled shift, but not one set for the day (Adjusted schedule): that's worked too.
+  const replaced = !day.adjusted && (entries.some((e) => e.code.replacesSchedule) || flat.some((e) => e.code.replacesSchedule));
   const schedule = day.schedule && !replaced ? placeInterval(day.schedule.start, day.schedule.end, anchor) : null;
 
   const enabled = ctx.rules.filter((r) => r.enabled);
