@@ -9,7 +9,7 @@ import { upcomingDates } from './importantDates';
 import { firstCheckPeriod, moneyPicture, trendStart, TREND_CHECKS, type MoneyPicture } from './money';
 import { PAY_CODES } from './payCodes';
 import { getPayPeriod, nextPaycheckPeriod, shiftPayPeriod, type PayPeriod } from './payPeriod';
-import { buildDay, calculatePaychecks, hasLogged, type DayEnv, type Paycheck } from './period';
+import { buildDay, calculatePaychecks, hasLogged, workCodes, workTimes, type DayEnv, type Paycheck } from './period';
 import type { RateChange } from './rates';
 import { resolveSchedules, type ResolvedSchedule, type ScheduleSet } from './schedule';
 import type { LooseReceipt, Splits } from './splits';
@@ -43,7 +43,7 @@ export const ALERT_TYPES: { type: AlertType; label: string; hint: string; ownerO
   { type: 'freeNegative', label: 'Free until payday below $0', hint: 'Once per pay period, when what\'s due is more than you have' },
   { type: 'paycheckLanded', label: 'Paycheck landed', hint: 'With what to move to Bills and Savings' },
   { type: 'paycheckOff', label: "Paycheck doesn't match", hint: "When the deposit is off from what the app expected, or hasn't shown up" },
-  { type: 'missedPunch', label: 'Missed punch', hint: 'An hour after a scheduled shift ends with nothing logged', ownerOnly: true },
+  { type: 'missedPunch', label: 'Missed punch', hint: 'An hour after a shift, or logged trade or overtime (STW, MOT…), ends with no punches', ownerOnly: true },
   { type: 'scheduleEnding', label: 'Schedule running out', hint: 'Two weeks before your last schedule ends, to add the next bid', ownerOnly: true },
   { type: 'importantDate', label: 'Important dates', hint: 'Three paychecks before a date with an amount, to start setting money aside' },
   { type: 'bankProblem', label: 'Bank connection problems', hint: "When SimpleFIN stops working or hasn't refreshed in two days" },
@@ -315,25 +315,52 @@ function paycheckAlerts(bank: BankSnapshot | null, money: MoneyPicture, checks: 
   return out;
 }
 
+/**
+ * Days you were due to work (your shift, or a logged trade or overtime: STW, MOT…) with no punches, an hour after the
+ * work ends. Past days are paid from punches, so a logged STW without them pays nothing. Full days off and entries
+ * logged as hours ("TRO 2") need no punches.
+ */
 function punchAlerts(days: Map<string, DayRecord>, env: DayEnv, now: { date: string; minutes: number }): Alert[] {
   const out: Alert[] = [];
   for (let i = PUNCH_DAYS; i >= 0; i--) {
     const date = addDays(now.date, -i);
     const record = days.get(date);
+    if (record?.punches.some((p) => p.in && p.out)) continue;
     const built = buildDay(date, record, env);
-    const shift = built.input.schedule;
-    if (built.input.dayType !== 'workday' || !shift || hasLogged(record, env.ctx.codes)) continue;
-    // When the shift ends (an overnight shift ends the next day), plus the grace period.
-    const endDate = toMinutes(shift.end) <= toMinutes(shift.start) ? addDays(date, 1) : date;
-    const dueAt = dayDiff(now.date, endDate) * 1440 + toMinutes(shift.end) + PUNCH_GRACE_MIN;
-    if (now.minutes < dueAt) continue;
-    out.push({
-      type: 'missedPunch',
-      key: `punch:${date}`,
-      title: `Nothing logged for ${date === now.date ? 'today' : day(date)}`,
-      body: `You were scheduled ${clock(shift.start)}–${clock(shift.end)}. Tap to log your hours.`,
-      url: `#/day/${date}`,
-    });
+    const work = workTimes(built, env.ctx.codes);
+    if (!work.length) continue;
+    // When the last stretch ends, counting past midnight (an overnight shift, or OT running on from it).
+    let last = -Infinity;
+    let end = 0;
+    for (const w of work) {
+      let start = toMinutes(w.start);
+      while (last !== -Infinity && start < last - 720) start += 1440;
+      let stop = toMinutes(w.end) + (start - toMinutes(w.start));
+      if (stop <= start) stop += 1440;
+      end = Math.max(end, stop);
+      last = stop;
+    }
+    if (dayDiff(date, now.date) * 1440 + now.minutes < end + PUNCH_GRACE_MIN) continue;
+    const when = date === now.date ? 'today' : day(date);
+    const times = work.map((w) => `${clock(w.start)}–${clock(w.end)}`).join(', ');
+    const logged = hasLogged(record, env.ctx.codes);
+    out.push(
+      logged
+        ? {
+            type: 'missedPunch',
+            key: `punches:${date}`,
+            title: `Add punches for ${when}`,
+            body: `You logged ${workCodes(built).join(', ') || 'your day'} (${times}), but no punches yet, so it isn't paid. Tap to add them.`,
+            url: `#/day/${date}`,
+          }
+        : {
+            type: 'missedPunch',
+            key: `punch:${date}`,
+            title: `Nothing logged for ${when}`,
+            body: `You were scheduled ${times}. Tap to log your hours.`,
+            url: `#/day/${date}`,
+          },
+    );
   }
   return out;
 }

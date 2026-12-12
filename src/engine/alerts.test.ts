@@ -75,6 +75,28 @@ describe('alertsFor', () => {
     expect(keys(snapshot(), at('2026-12-11', 16, 30))).toContain('punch:2026-12-11');
   });
 
+  it('reminds to add punches for logged trades and overtime, not for hours-only or time off', () => {
+    const log = (...entries: DayRecord['entries']): DayRecord => ({ punches: [], entries });
+    const days = new Map(snapshot().days);
+    days.set('2026-12-12', log({ code: 'STW', start: '07:00', end: '15:30' })); // Sat, a day off: a trade worked
+    days.set('2026-12-11', log({ code: 'TRO', hours: 2, start: '', end: '' }, { code: 'PTO', hours: 8, start: '', end: '' })); // Fri: a day of PTO
+    days.set('2026-12-10', worked);
+    const s = snapshot({ days });
+    const alerts = alertsFor(s, at('2026-12-12', 17), TZ);
+    const punches = alerts.find((a) => a.key === 'punches:2026-12-12');
+    expect(punches?.title).toBe('Add punches for today');
+    expect(punches?.body).toBe("You logged STW (7:00 am–3:30 pm), but no punches yet, so it isn't paid. Tap to add them.");
+    expect(alerts.some((a) => a.key.endsWith(':2026-12-11'))).toBe(false); // PTO day: nothing to punch
+    expect(alertsFor(s, at('2026-12-12', 16, 0), TZ).some((a) => a.key === 'punches:2026-12-12')).toBe(false); // not an hour yet
+  });
+
+  it('counts an overnight shift as ending the next morning', () => {
+    const night: ScheduleDay = { off: false, start: '22:00', end: '06:30' };
+    const s = snapshot({ scheduleSet: { firstStart: '2026-11-30', schedules: [{ id: 'N', name: 'N', endDate: null, cycleLength: 7, pattern: [night, night, night, night, night, O, O] }] } });
+    expect(keys(s, at('2026-12-10', 7, 0))).not.toContain('punch:2026-12-09');
+    expect(keys(s, at('2026-12-10', 7, 31))).toContain('punch:2026-12-09');
+  });
+
   it('skips paid bills and autopay that cleared', () => {
     const s = snapshot();
     s.budget.bills = [bill('rent', 'Rent', 1500, '2026-01-13', { paid: ['2026-12-13'] }), bill('phone', 'Phone', 80, '2026-01-05', { autopay: true })];
