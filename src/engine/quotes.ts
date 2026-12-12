@@ -25,6 +25,7 @@ export const QUOTES: Quote[] = [
   { text: 'The stock market is a device for transferring money from the impatient to the patient.', by: 'Warren Buffett', themes: ['patience'] },
   { text: 'It is not the man who has too little, but the man who craves more, that is poor.', by: 'Seneca', themes: ['spending', 'discipline'] },
   { text: 'We must all suffer from one of two pains: the pain of discipline or the pain of regret.', by: 'Jim Rohn', themes: ['discipline'] },
+  { text: 'Sweat on your skin is better than regret on your heart.', by: 'Dylan Gossett, “No Better Time”', themes: ['discipline'] },
   { text: 'Discipline is the bridge between goals and accomplishment.', by: 'Jim Rohn', themes: ['discipline', 'planning'] },
   { text: 'Money is a terrible master but an excellent servant.', by: 'P. T. Barnum', themes: ['debt', 'discipline'] },
   { text: 'Don’t tell me what you value. Show me your budget, and I’ll tell you what you value.', by: 'Joe Biden', themes: ['planning', 'family'] },
