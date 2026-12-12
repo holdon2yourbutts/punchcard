@@ -59,7 +59,7 @@ describe('findRecurring', () => {
 
   it('turns into an autopay bill due on the day it last came', () => {
     const [r] = findRecurring([tx('2026-10-14', -15.49, 'NETFLIX.COM'), tx('2026-11-14', -15.49, 'NETFLIX.COM')], [], {}, today);
-    expect(billFromRecurring(r, 'x', today)).toEqual({ id: 'x', name: 'Netflix', amount: 15.49, recurrence: { frequency: 'monthly', start: '2026-11-14', end: null }, paid: [], added: today, autopay: true });
+    expect(billFromRecurring(r, 'x', today)).toEqual({ id: 'x', name: 'Netflix', amount: 15.49, recurrence: { frequency: 'monthly', start: '2026-11-14', end: null }, paid: [], added: today, autopay: true, payees: ['netflix'] });
   });
 });
 

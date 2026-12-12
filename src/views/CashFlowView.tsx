@@ -16,7 +16,7 @@ const MONTHS = 12;
 export default function CashFlowView() {
   const { budget, saveBudget } = useUserData();
   const mp = useMoney();
-  const { today, y, m, monthName, amountOf, monthChecks, checking, billMatches, depositMatches, bankOn } = mp;
+  const { today, y, m, monthName, amountOf, monthChecks, checking, billMatches, billPartial, depositMatches, bankOn } = mp;
   const [error, setError] = useState('');
   /** The month shown, as months after this one. */
   const [offset, setOffset] = useState(0);
@@ -91,6 +91,7 @@ export default function CashFlowView() {
                         {fmtDate(r.date)}
                         {r.bill && !paid && r.date < today && !gone && !r.bill.unpaid && ' · overdue'}
                         {r.bill?.unpaid && ' · marked not paid'}
+                        {!paid && billPartial.get(r.key) && ` · ${money(billPartial.get(r.key)!.paid)} of ${money(r.amount)} paid so far`}
                         {gone && ' · autopay not seen at the bank'}
                         {fromBills(r) && ' · from Bills'}
                         {r.kind === 'transfer' && ' · from Everyday'}

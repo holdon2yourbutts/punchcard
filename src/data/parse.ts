@@ -150,6 +150,7 @@ export function budgetFromDoc(d: DocumentData | undefined): Budget {
       paidOff: isDate(b.paidOff) ? b.paidOff : undefined,
       unpaid: arr<unknown>(b.unpaid).filter(isDate),
       note: typeof b.note === 'string' && b.note.trim() ? b.note.trim().slice(0, 200) : undefined,
+      payees: (() => { const ps = arr<unknown>(b.payees).filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim().toLowerCase()).slice(0, 10); return ps.length ? ps : undefined; })(),
       order: typeof b.order === 'number' && Number.isFinite(b.order) ? b.order : undefined,
     }];
   });

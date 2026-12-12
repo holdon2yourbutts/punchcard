@@ -282,6 +282,38 @@ const ADVISOR_SCHEMA = {
         },
       ],
     },
+    newBills: {
+      type: 'array',
+      description: 'Bills to add: when they ask, or for a repeating payment that looks like a bill and is not in "bills" yet. Otherwise empty.',
+      items: {
+        type: 'object',
+        properties: {
+          name: { type: 'string', description: 'Short and readable, e.g. "Netflix", "Car insurance".' },
+          amount: { type: 'number', description: 'The usual payment, in dollars.' },
+          frequency: { type: 'string', enum: ['monthly', 'biweekly', 'weekly', 'yearly', 'once'] },
+          firstDue: { type: 'string', format: 'date', description: 'A due date: the last charge date for a repeating payment (so past charges match), else the next due date.' },
+          autopay: { type: 'boolean', description: 'True when it comes out automatically (a card or bank charge that repeats on its own).' },
+          why: { type: 'string', description: 'A few words: what you saw, e.g. "$15.49 on the 5th for 3 months".' },
+          payee: { type: 'string', description: 'Lowercase merchant words from the charge description, e.g. "geico". Empty if no charge yet.' },
+        },
+        required: ['name', 'amount', 'frequency', 'firstDue', 'autopay', 'why', 'payee'],
+        additionalProperties: false,
+      },
+    },
+    billPayees: {
+      type: 'array',
+      description: 'Payments that pay an existing bill but are not being matched to it (they show in spending, or the bill shows unpaid though it was paid): the payee words to add to the bill. Otherwise empty.',
+      items: {
+        type: 'object',
+        properties: {
+          billId: { type: 'string', description: 'The id of the bill in "bills".' },
+          payee: { type: 'string', description: 'Lowercase words that appear in those charge descriptions, e.g. "bilt", "flex", "toyota ach".' },
+          why: { type: 'string', description: 'A few words, e.g. "$1,600 BILT RENT on the 1st".' },
+        },
+        required: ['billId', 'payee', 'why'],
+        additionalProperties: false,
+      },
+    },
     categorize: {
       type: 'array',
       description: 'Only when they ask to change transaction categories (or agree to a change you suggested): the changes to make. Otherwise empty.',
@@ -323,7 +355,7 @@ const ADVISOR_SCHEMA = {
       },
     },
   },
-  required: ['reply', 'budgets', 'goal', 'billPlan', 'categorize'],
+  required: ['reply', 'budgets', 'goal', 'billPlan', 'categorize', 'newBills', 'billPayees'],
   additionalProperties: false,
 };
 
@@ -366,9 +398,13 @@ What to do:
 
 Style: written for a phone. Plain text, short paragraphs or "- " bullets, no tables or headings, usually under 200 words. Warm and direct.
 
+Bill payments: a payment matched to a bill is never counted as spending, and a bill's "payees" are the merchant words whose charges pay it (any amount; several add up, like rent paid back to a service in installments; a big one can cover two months). If bill payments show up in spending or a paid bill shows as unpaid, the payment isn't being matched: fill billPayees with the bill and the words from those charges, instead of recategorizing them as Not spending. A bill can have several payees (rent paid from their account one month and through a rent service the next).
+
+Adding bills: when they ask you to add a bill, or when "repeatingChargesNotYetBills" or the transactions show a payment that repeats like a bill (a subscription, insurance, a loan, rent by Zelle) and it isn't in "bills", fill newBills and say why in the reply. Never suggest one in "dismissedAsNotBills" (they said it isn't a bill) or one already in "bills" under another name. Suggest at most a few at a time, the clearest first. The app shows them with an Add button and adds nothing until they tap it.
+
 Changing categories: when they ask you to recategorize transactions ("put the Target runs in Household", "that Zelle is rent, not spending"), fill categorize. Use a keyword when every transaction from that merchant should change, now and in future; list specific transactions (date and amount from the lines) when only those should, like one Amazon order that was a gift. Use their category names; a new one only when nothing fits. Say in the reply what will change; the app shows it with an Apply button and changes nothing until they tap it. Never fill categorize unasked, but you may suggest a change in the reply and fill it once they agree.
 
-Fill budgets only when proposing category limits (the complete set), goal only when proposing a savings plan they could adopt as a monthly set-aside (a fund for a big yearly bill counts), and billPlan only when proposing which paycheck pays which bills (just the bills that change); otherwise leave budgets, billPlan and categorize empty and goal null. The reply should describe any proposal, since the app shows the numbers with an Apply button.`;
+Fill budgets only when proposing category limits (the complete set), goal only when proposing a savings plan they could adopt as a monthly set-aside (a fund for a big yearly bill counts), and billPlan only when proposing which paycheck pays which bills (just the bills that change); otherwise leave budgets, billPlan, categorize, newBills and billPayees empty and goal null. The reply should describe any proposal, since the app shows the numbers with an Apply button. You can't change anything yourself: never say you changed, marked or added something; say what will change when they tap Apply.`;
 
 export const aiAdvisor = onCall({ secrets: [anthropicKey], timeoutSeconds: 300, memory: '512MiB' }, async (req) => {
   const uid = await requireMember(req);

@@ -1,6 +1,6 @@
 // Repeating charges at the bank that aren't bills yet: subscriptions, memberships, a rent paid by Zelle. Found by
 // grouping charges by merchant and looking for a monthly rhythm at a steady amount.
-import { billKey, hasKeyword, matchBillsWithLinks, merchantCore, nameMatches, suggestKeyword, type BankTxn, type BillLink, type Expected } from './bank';
+import { billKey, hasKeyword, matchBillPayments, merchantCore, nameMatches, suggestKeyword, type BankTxn, type BillLink, type Expected } from './bank';
 import { occurrences, type Bill } from './budget';
 import { addDays, dayDiff } from './dates';
 
@@ -60,7 +60,8 @@ export function findRecurring(txns: BankTxn[], bills: Bill[], links: Record<stri
   const items = bills.flatMap((b) =>
     occurrences(b.recurrence, from, addDays(today, 7)).map((o): Expected => ({ key: billKey(b.id, o.due), name: b.name, date: o.due, amount: b.amount })),
   );
-  const covered = new Set([...Object.keys(links), ...[...matchBillsWithLinks(items, txns, links).values()].flatMap((m) => m.txns.map((t) => t.id))]);
+  const paid = matchBillPayments(items, txns, links, bills);
+  const covered = new Set([...Object.keys(links), ...[...paid.matches.values(), ...paid.partial.values()].flatMap((m) => m.txns.map((t) => t.id))]);
   // A dismissal covers the merchant however the bank words it ("SPOTIFY USA" and "RECURRING PAYMENT SPOTIFY"):
   // by its merchant words, or the exact key when it has none ("zelle").
   const skip = new Set(ignored);
@@ -107,4 +108,6 @@ export const billFromRecurring = (r: Recurring, id: string, today: string): Bill
   paid: [],
   added: today,
   autopay: true,
+  // Every charge from this merchant pays it, whatever the amount.
+  payees: [r.key],
 });

@@ -105,6 +105,13 @@ Worked out in the app, with no outside API or key, from the W-4, DE 4 and deduct
 - **Checked against a real payslip:** the tests reproduce a real 2026 payslip to the penny.
 - **Other years:** only 2026 tables are built in. Later years use them and show "2026 tax tables" until updated.
 
+## Bills and their payments (`src/engine/bank.ts` matchBillPayments)
+Each bill can list **payees** (Bills & income → Paid to): merchant words from the bank charge, like category rules ("bilt", "flex", "geico"). Payments are matched to due dates in this order:
+1. Charges you linked to a bill (Transactions → Pays a bill). Linking also teaches the bill that payee.
+2. Charges to the bill's payees, any amount: each goes to its nearest due date (up to 10 days early), or the next unpaid one. They add up, so rent paid back to a service in two installments pays one month (shown as "paid so far" until it's done), and a payment of 1.5× the bill or more pays the oldest unpaid months first (a late double payment). A bill can have several payees.
+3. A guess by name and amount for bills without payees.
+Matched payments (full or partial) never count as spending; a partly paid bill leaves only what's still owed in free until payday. Bills made from Repeating charges or Ask Claude get their payee automatically, and Ask Claude can add payees to bills whose payments aren't matching.
+
 ## Pay periods (`src/engine/payPeriod.ts`, `src/engine/period.ts`)
 - Periods are the 1st–15th (paid the 20th) and the 16th–end of month (paid the 5th of the next month). A pay date on a weekend or a Federal Reserve bank holiday moves to the business day before.
 - Periods are calculated with the day before them, so OT on a 1st day off at the end of one period carries into a 2nd day off at the start of the next.

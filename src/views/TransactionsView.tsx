@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { assignCategory, categoryList, categoryOf, hasKeyword, keywordChoices, nearestDue, NOT_SPENDING, suggestedWords, withKeyword, type BankTxn, type BillLink, type CategorySource } from '../engine/bank';
+import { assignCategory, categoryList, categoryOf, hasKeyword, keywordChoices, suggestKeyword, nearestDue, NOT_SPENDING, suggestedWords, withKeyword, type BankTxn, type BillLink, type CategorySource } from '../engine/bank';
 import { useUserData } from '../data/userData';
 import { settled } from '../data/store';
 import { fmtDate, money } from '../ui/format';
@@ -28,7 +28,7 @@ const categoryMode = (pick: string) => pick !== UNLINK && !pick.startsWith(BILL)
  * future) follows, or link them to a bill so the bill shows what was actually paid.
  */
 export default function TransactionsView({ category }: { category?: string }) {
-  const { bank, bankPrefs, saveBankPrefs, budget, splits, receipts, sharing, partner: isPartner, peerName } = useUserData();
+  const { bank, bankPrefs, saveBankPrefs, budget, saveBudget, splits, receipts, sharing, partner: isPartner, peerName } = useUserData();
   /** Sharing with a partner: transactions can be hidden from her (only in accounts she can see). */
   const partner = isPartner || sharing?.partnerEmail ? peerName || 'your partner' : null;
   /** This person's own transactions: theirs to hide, split or attach receipts to (the other's are theirs). */
@@ -173,7 +173,13 @@ export default function TransactionsView({ category }: { category?: string }) {
         }
         next[t.id] = { bill: pickedBill.id, due };
       }
-      return saveLinks(next, `${n} linked to ${pickedBill.name}. Coming up now shows what was actually paid.`);
+      // Learn who it was paid to, so future charges from them pay the bill on their own.
+      const known = pickedBill.payees ?? [];
+      const learned = [...new Set(chosen.filter((t) => !known.some((p) => hasKeyword(t.description, p))).map((t) => suggestKeyword(t.description)).filter(Boolean))];
+      if (learned.length) {
+        await settled(saveBudget({ bills: budget.bills.map((b) => (b.id === pickedBill.id ? { ...b, payees: [...known, ...learned] } : b)) }), failLater);
+      }
+      return saveLinks(next, `${n} linked to ${pickedBill.name}.${learned.length ? ` From now on, "${learned.join('", "')}" charges pay it on their own.` : ''} Coming up now shows what was actually paid.`);
     }
     let target: string | null = pick;
     if (pick === NEW) {

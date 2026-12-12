@@ -47,6 +47,11 @@ export interface Bill {
   unpaid?: string[];
   /** Where it sits in the list (bills are saved by id, which has no order). Set when it's first saved. */
   order?: number;
+  /**
+   * Who gets paid: merchant words, like category rules ("bilt", "flex", "geico"). Any charge with all of one's words
+   * pays this bill, whatever the amount; several add up (rent paid back in installments).
+   */
+  payees?: string[];
 }
 
 /**

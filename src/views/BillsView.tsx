@@ -18,7 +18,41 @@ const n = (v: string) => (v === '' ? 0 : Number(v));
  * they're ticked on Home and saved right away.
  */
 const rec = (r: Recurrence) => ({ frequency: r.frequency, start: r.start, end: r.end ?? null, monthDay: r.monthDay ?? null });
-const billShape = (x: Bill) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), added: x.added ?? null, autopay: !!x.autopay, from: x.from ?? null, account: x.account ?? null, paidOff: x.paidOff ?? null, note: x.note ?? null });
+const billShape = (x: Bill) => ({ id: x.id, name: x.name, amount: x.amount, recurrence: rec(x.recurrence), added: x.added ?? null, autopay: !!x.autopay, from: x.from ?? null, account: x.account ?? null, paidOff: x.paidOff ?? null, note: x.note ?? null, payees: x.payees ?? [] });
+
+/**
+ * Who a bill is paid to: merchant words from the bank charge ("bilt", "flex", "geico"). Any charge with all of one's
+ * words pays the bill, whatever the amount, and several add up (rent paid back in installments).
+ */
+function PayeesField({ payees, onChange }: { payees: string[]; onChange: (payees: string[]) => void }) {
+  const [adding, setAdding] = useState('');
+  const add = () => {
+    const k = adding.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/s+/g, ' ').trim();
+    if (k && !payees.includes(k)) onChange([...payees, k]);
+    setAdding('');
+  };
+  return (
+    <div className="payees">
+      <span className="muted small">Paid to {payees.length ? '' : '(not set: matched by name and amount)'}</span>
+      <div className="chips">
+        {payees.map((p) => (
+          <button key={p} type="button" className="chip on" onClick={() => onChange(payees.filter((x) => x !== p))} aria-label={`Remove ${p}`}>
+            {p} ✕
+          </button>
+        ))}
+        <input
+          className="payee-input"
+          value={adding}
+          placeholder="Add: words from the charge"
+          onChange={(e) => setAdding(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), add())}
+          onBlur={add}
+        />
+      </div>
+      <span className="muted small">Any charge with these words pays this bill. Add more than one when it's paid different ways (your account, a rent service).</span>
+    </div>
+  );
+}
 const sameBill = (a: Bill, b: Bill) => JSON.stringify(billShape(a)) === JSON.stringify(billShape(b));
 const shape = (b: Budget) =>
   JSON.stringify({
@@ -202,6 +236,7 @@ export default function BillsView() {
                 </label>
               )}
             </div>
+            <PayeesField payees={b.payees ?? []} onChange={(payees) => setBill(b.id, { payees: payees.length ? payees : undefined })} />
             <label className="bill-note">
               Note
               <input value={b.note ?? ''} placeholder="What it's for (optional)" maxLength={200} onChange={(e) => setBill(b.id, { note: e.target.value || undefined })} />

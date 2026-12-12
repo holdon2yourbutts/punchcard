@@ -10,6 +10,7 @@ import { useUserData } from '../data/userData';
 import { assignCategory, categoryList, hasKeyword } from '../engine/bank';
 import { usableKeyword } from '../engine/claudeData';
 import { isDate } from '../engine/dates';
+import { FREQUENCIES, type Bill } from '../engine/budget';
 import { fmtDate, money } from './format';
 import CostConfirm from './CostConfirm';
 import { sendTo } from '../data/inbox';
@@ -19,12 +20,14 @@ interface Turn extends ChatTurn {
   goal?: AdvisorAnswer['goal'];
   billPlan?: AdvisorAnswer['billPlan'];
   categorize?: AdvisorAnswer['categorize'];
+  newBills?: AdvisorAnswer['newBills'];
+  billPayees?: AdvisorAnswer['billPayees'];
   /** What was applied from this answer. */
   applied?: Applied[];
 }
 
-type Applied = 'budgets' | 'goal' | 'bills' | 'categories';
-const APPLIED: Applied[] = ['budgets', 'goal', 'bills', 'categories'];
+type Applied = 'budgets' | 'goal' | 'bills' | 'categories' | 'newBills' | 'payees';
+const APPLIED: Applied[] = ['budgets', 'goal', 'bills', 'categories', 'newBills', 'payees'];
 
 const STARTERS = ['Draft budgets for my categories', 'Which paycheck should pay which bills?', 'I want to save $1,000 for Christmas', 'Where can I cut back?'];
 const newId = () => (crypto.randomUUID?.() ?? String(Date.now() + Math.random())).slice(0, 8);
@@ -74,12 +77,42 @@ function cleanCategorize(v: unknown): AdvisorAnswer['categorize'] | undefined {
   return out.length ? out : undefined;
 }
 
+const FREQS = ['monthly', 'biweekly', 'weekly', 'yearly', 'once'] as const;
+function cleanNewBills(v: unknown): AdvisorAnswer['newBills'] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = v
+    .filter((b) => b && typeof b.name === 'string' && b.name.trim() && typeof b.amount === 'number' && b.amount > 0 && isDate(b.firstDue) && FREQS.includes(b.frequency))
+    .slice(0, 10)
+    .map((b) => ({
+      name: String(b.name).trim().slice(0, 60),
+      amount: Math.round(b.amount * 100) / 100,
+      frequency: b.frequency as (typeof FREQS)[number],
+      firstDue: String(b.firstDue),
+      autopay: b.autopay === true,
+      why: typeof b.why === 'string' ? b.why.slice(0, 120) : '',
+      payee: typeof b.payee === 'string' ? keywordOf(b.payee) : '',
+    }));
+  return out.length ? out : undefined;
+}
+
+/** Merchant words as bills keep them: lowercase letters, digits and single spaces. */
+const keywordOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/s+/g, ' ').trim().slice(0, 60);
+
+function cleanBillPayees(v: unknown): AdvisorAnswer['billPayees'] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = v
+    .filter((p) => p && typeof p.billId === 'string' && typeof p.payee === 'string' && keywordOf(p.payee))
+    .slice(0, 10)
+    .map((p) => ({ billId: String(p.billId), payee: keywordOf(p.payee), why: typeof p.why === 'string' ? p.why.slice(0, 120) : '' }));
+  return out.length ? out : undefined;
+}
+
 function cleanTurn(t: unknown): Turn | null {
   if (!t || typeof t !== 'object') return null;
   const o = t as Record<string, unknown>;
   if ((o.role !== 'user' && o.role !== 'assistant') || typeof o.text !== 'string') return null;
   const applied = Array.isArray(o.applied) ? o.applied.filter((a): a is Applied => APPLIED.includes(a)) : undefined;
-  return { role: o.role, text: o.text, budgets: cleanBudgets(o.budgets), goal: cleanGoal(o.goal), billPlan: cleanBillPlan(o.billPlan), categorize: cleanCategorize(o.categorize), applied };
+  return { role: o.role, text: o.text, budgets: cleanBudgets(o.budgets), goal: cleanGoal(o.goal), billPlan: cleanBillPlan(o.billPlan), categorize: cleanCategorize(o.categorize), newBills: cleanNewBills(o.newBills), billPayees: cleanBillPayees(o.billPayees), applied };
 }
 
 /** The latest saved chats by user, so a remounted card shows them at once. */
@@ -293,6 +326,48 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
       const bill = budget.bills.find((b) => b.id === p.billId);
       return bill && sourceName(p.from) ? [{ bill, from: p.from }] : [];
     });
+
+  /** Whether a proposed bill is already one (by name). */
+  const isBill = (name: string) => budget.bills.some((b) => b.name.trim().toLowerCase() === name.trim().toLowerCase());
+  const often = (f: string) => FREQUENCIES.find((x) => x.value === f)?.label.toLowerCase() ?? f;
+
+  /** Add Claude's proposed bills (skipping any already there by name), as if added in Bills & income. */
+  const applyNewBills = async (i: number, proposed: NonNullable<AdvisorAnswer['newBills']>) => {
+    setError('');
+    const adding = proposed.filter((b) => !isBill(b.name)).map((b): Bill => ({
+      id: newId(),
+      name: b.name,
+      amount: b.amount,
+      recurrence: { frequency: b.frequency, start: b.firstDue, end: null },
+      paid: [],
+      added: env.today,
+      ...(b.autopay ? { autopay: true } : {}),
+      ...(b.payee ? { payees: [b.payee] } : {}),
+    }));
+    try {
+      if (adding.length) await settled(saveBudget({ bills: [...budget.bills, ...adding] }), failLater);
+      markApplied(i, 'newBills');
+    } catch (e) {
+      console.error(e);
+      setError("Couldn't save. Check your connection and try again.");
+    }
+  };
+
+  /** Add Claude's payee words to existing bills, so their payments are matched (and never counted as spending). */
+  const applyPayees = async (i: number, adds: NonNullable<AdvisorAnswer['billPayees']>) => {
+    setError('');
+    const bills = budget.bills.map((b) => {
+      const more = adds.filter((a) => a.billId === b.id).map((a) => a.payee).filter((p) => !(b.payees ?? []).includes(p));
+      return more.length ? { ...b, payees: [...(b.payees ?? []), ...more] } : b;
+    });
+    try {
+      await settled(saveBudget({ bills }), failLater);
+      markApplied(i, 'payees');
+    } catch (e) {
+      console.error(e);
+      setError("Couldn't save. Check your connection and try again.");
+    }
+  };
 
   /** The transactions a proposed category change touches: every one with its keyword, or the listed ones. */
   const touched = (c: NonNullable<AdvisorAnswer['categorize']>[number]) => {
@@ -574,6 +649,59 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
                   <p className="status saved small">✓ Applied. See the monthly plan, or change it in Bills &amp; Income.</p>
                 ) : (
                   <button type="button" onClick={() => applyBills(i, t.billPlan!)}>Pay bills from these paychecks</button>
+                )}
+              </div>
+            )}
+            {t.billPayees && t.billPayees.some((p) => budget.bills.some((b) => b.id === p.billId)) && (
+              <div className="proposal">
+                <table className="breakdown">
+                  <thead><tr><th>Bill</th><th>Paid to</th></tr></thead>
+                  <tbody>
+                    {t.billPayees.map((p, k) => {
+                      const b = budget.bills.find((x) => x.id === p.billId);
+                      if (!b) return null;
+                      return (
+                        <tr key={k}>
+                          <td>{b.name}{p.why && <span className="muted small" style={{ display: 'block' }}>{p.why}</span>}</td>
+                          <td>"{p.payee}"{(b.payees ?? []).includes(p.payee) && <span className="muted small"> · already</span>}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {t.applied?.includes('payees') ? (
+                  <p className="status saved small">✓ Those payments now count toward their bills (not as spending). Change payees in Bills &amp; Income.</p>
+                ) : (
+                  <button type="button" onClick={() => applyPayees(i, t.billPayees!)}>Track these payments under their bills</button>
+                )}
+              </div>
+            )}
+            {t.newBills && (
+              <div className="proposal">
+                <table className="breakdown">
+                  <thead><tr><th>New bill</th><th className="num">Amount</th></tr></thead>
+                  <tbody>
+                    {t.newBills.map((b, k) => (
+                      <tr key={k}>
+                        <td>
+                          {b.name}
+                          <span className="muted small">
+                            {' '}· {often(b.frequency)}, from {fmtDate(b.firstDue)}{b.autopay ? ' · autopay' : ''}
+                            {isBill(b.name) && !t.applied?.includes('newBills') ? ' · already a bill' : ''}
+                          </span>
+                          {b.why && <span className="muted small" style={{ display: 'block' }}>{b.why}</span>}
+                        </td>
+                        <td className="num">{money(b.amount)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {t.applied?.includes('newBills') ? (
+                  <p className="status saved small">✓ Added. Change them in Bills &amp; Income.</p>
+                ) : (
+                  <button type="button" disabled={t.newBills.every((b) => isBill(b.name))} onClick={() => applyNewBills(i, t.newBills!)}>
+                    Add {t.newBills.filter((b) => !isBill(b.name)).length === 1 ? 'this bill' : 'these bills'}
+                  </button>
                 )}
               </div>
             )}

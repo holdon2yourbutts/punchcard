@@ -4,7 +4,7 @@
 import { basePayEstimator } from './basePay';
 import { activeBills, billsDue, incomeDue, monthAfter, monthPlan, paycheckArrival, type Budget, type CheckAmount } from './budget';
 import { accountRoles, billAccount, billsCoverage, cardDues, cardsDueBeforePayday, owedOnCards, ownTransfers, transferPlan, usable, withRole } from './accounts';
-import { billKey, categoryList, matchBillsWithLinks, matchDeposits, spending, type BankAccount, type BankPrefs, type BankSnapshot, type Expected, type Match } from './bank';
+import { billKey, categoryList, matchBillPayments, matchDeposits, spending, type BankAccount, type BankPrefs, type BankSnapshot, type Expected, type Match } from './bank';
 import { budgetStatus, safeToSpend, type Upcoming } from './spendPlan';
 import { findRecurring } from './recurring';
 import { offBankEntries, resolveSplits, type LooseReceipt, type Splits } from './splits';
@@ -86,13 +86,17 @@ export function moneyPicture({ env, tax, budget, bank, bankPrefs, savedSplits, r
   const splits = new Map([...resolveSplits(bankOn ? bank.transactions : [], savedSplits), ...offBank.splits]);
   const spendTxns = [...ownTxns, ...offBank.txns];
   const recent = addDays(today, -MATCH_DAYS);
-  const billMatches: Map<string, Match> = bankOn
-    ? matchBillsWithLinks(
+  // Bills paid in full (links, payees, or a guess by name and amount), and ones a payee has paid part of so far.
+  const { matches: billMatches, partial: billPartial } = bankOn
+    ? matchBillPayments(
         billsDue(budget.bills, recent, addDays(today, 7)).map((b): Expected => ({ key: billKey(b.bill.id, b.due), name: b.bill.name, date: b.due, amount: b.bill.amount })),
         txns,
         bankPrefs.billLinks,
+        budget.bills,
       )
-    : new Map();
+    : { matches: new Map<string, Match>(), partial: new Map<string, Match>() };
+  /** What's still owed on a due date: the bill, less what payees have paid toward it so far. */
+  const stillOwed = (b: { bill: { id: string; amount: number }; due: string }) => Math.max(0, b.bill.amount - (billPartial.get(billKey(b.bill.id, b.due))?.paid ?? 0));
   const knownChecks = [...(trendChecks ?? []), ...(monthChecks ?? [])].filter((c, i, all) => all.findIndex((x) => x.period.start === c.period.start) === i);
   const depositMatches: Map<string, Match> = bankOn
     ? matchDeposits(
@@ -105,7 +109,8 @@ export function moneyPicture({ env, tax, budget, bank, bankPrefs, savedSplits, r
     : new Map();
 
   // ---- Spending against budgets ----
-  const notSpending = new Set([...[...billMatches.values()].flatMap((x) => x.txns.map((tx) => tx.id)), ...Object.keys(bankPrefs.billLinks)]);
+  // Payments toward bills (in full or part) aren't spending.
+  const notSpending = new Set([...[...billMatches.values(), ...billPartial.values()].flatMap((x) => x.txns.map((tx) => tx.id)), ...Object.keys(bankPrefs.billLinks)]);
   const spent = bankOn ? spending(spendTxns, ymd(y, m, 1), today, notSpending, bankPrefs, splits) : null;
   const categories = categoryList(bankPrefs);
   const status = spent ? budgetStatus(spent, bankPrefs.budgets, today, categories) : null;
@@ -136,7 +141,7 @@ export function moneyPicture({ env, tax, budget, bank, bankPrefs, savedSplits, r
         // Bills paid from the Bills account don't come out of Everyday.
         bills: unpaidBefore(addDays(payday, -1))
           .filter((b) => billAccount(b.bill, hasBills) !== 'bills')
-          .map((b): Upcoming => ({ name: b.bill.name, date: b.due, amount: b.bill.amount })),
+          .map((b): Upcoming => ({ name: b.bill.name, date: b.due, amount: stillOwed(b) })),
         income: incomeDue(budget.incomes, today, addDays(payday, -1))
           .filter((x) => !depositMatches.has(`i${x.income.id}${x.due}`))
           .map((x): Upcoming => ({ name: x.income.name, date: x.date, amount: x.income.amount })),
@@ -159,7 +164,7 @@ export function moneyPicture({ env, tax, budget, bank, bankPrefs, savedSplits, r
   const coverage = hasBills
     ? billsCoverage(
         usable(billsAccounts),
-        unpaidBefore(addDays(payday, -1)).filter((b) => billAccount(b.bill, true) === 'bills').map((b) => ({ name: b.bill.name, date: b.due, amount: b.bill.amount })),
+        unpaidBefore(addDays(payday, -1)).filter((b) => billAccount(b.bill, true) === 'bills').map((b) => ({ name: b.bill.name, date: b.due, amount: stillOwed(b) })),
         payday,
       )
     : null;
@@ -167,7 +172,7 @@ export function moneyPicture({ env, tax, budget, bank, bankPrefs, savedSplits, r
 
   return {
     today, y, m, monthName, takeHome: !!t, amountOf, monthChecks, trendChecks,
-    bankOn, checking, billMatches, depositMatches,
+    bankOn, checking, billMatches, billPartial, depositMatches,
     spent, categories, status, lastMonth, repeating, safe,
     plan, extraPay, valueOf, baseOf,
     splits, offBankTxns: offBank.txns, roles, everyday, billsAccounts, savingsAccounts, cards, owed, cardDue, transferIds, coverage, transfers, payday,

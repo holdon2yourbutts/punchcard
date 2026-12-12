@@ -654,3 +654,8 @@ fieldset.plain { border: 0; padding: 0; margin: 0; min-width: 0; }
 .bubble.unpicked { opacity: .45; }
 .shared-chat { margin: 8px 0; }
 .bubble-who { margin: 0 0 2px; font-weight: 600; }
+
+/* Bills & income: who a bill is paid to. */
+.payees { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.payees .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.payee-input { flex: 1 1 160px; width: auto; min-height: 36px; }

@@ -185,7 +185,73 @@ export function nearestDue(bill: Bill, date: string): string | null {
  * matchBills, with your links first: a due date you linked charges to is paid by them (summed, for a split
  * payment), and linked charges are never matched to anything else automatically.
  */
-export function matchBillsWithLinks(items: Expected[], txns: BankTxn[], links: Record<string, BillLink>): Map<string, Match> {
+export function matchBillsWithLinks(items: Expected[], txns: BankTxn[], links: Record<string, BillLink>, bills: Bill[] = []): Map<string, Match> {
+  return matchBillPayments(items, txns, links, bills).matches;
+}
+
+/** How far ahead of a due date a payment can come and still count for it. */
+const PAY_EARLY_DAYS = 10;
+/** How far back a payment can reach for an unpaid due date (a late payment, or one covering two months). */
+const CATCH_UP_DAYS = 45;
+/** Payments this close to the bill's amount (or more) pay a due date in full. */
+const PAID_SHARE = 0.95;
+
+/**
+ * Charges to a bill's payees (its keywords: "bilt", "flex", the landlord) allocated to its due dates. Each charge goes
+ * to its nearest due date (up to PAY_EARLY_DAYS early), or the next unpaid one when that's already paid; charges add
+ * up, so rent paid back to a service in two installments pays one month. A charge of 1.5× the bill or more fills the
+ * oldest unpaid due dates first (a late double payment pays both months). Charges in `skip` (linked by hand) are left
+ * out. Returns what each due date got.
+ */
+export function payeeAllocations(bills: Bill[], items: Expected[], txns: BankTxn[], skip: Set<string> = new Set()): Map<string, { txns: BankTxn[]; paid: number }> {
+  const out = new Map<string, { txns: BankTxn[]; paid: number }>();
+  for (const bill of bills) {
+    const payees = (bill.payees ?? []).filter(Boolean);
+    if (!payees.length) continue;
+    const prefix = billKey(bill.id, '');
+    const dues = items.filter((i) => i.key.startsWith(prefix) && i.key.length === prefix.length + 10).sort((a, b) => a.date.localeCompare(b.date));
+    if (!dues.length) continue;
+    const charges = txns
+      .filter((t) => t.amount < 0 && !skip.has(t.id) && payees.some((p) => hasKeyword(t.description, p)))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const paidOf = (d: Expected) => out.get(d.key)?.paid ?? 0;
+    const open = (d: Expected) => paidOf(d) < d.amount * PAID_SHARE;
+    const add = (d: Expected, t: BankTxn, amount: number) => {
+      const cur = out.get(d.key) ?? { txns: [], paid: 0 };
+      out.set(d.key, { txns: cur.txns.includes(t) ? cur.txns : [...cur.txns, t], paid: round2(cur.paid + amount) });
+    };
+    for (const t of charges) {
+      const near = dues.filter((d) => dayDiff(d.date, t.date) >= -PAY_EARLY_DAYS && dayDiff(d.date, t.date) <= CATCH_UP_DAYS);
+      if (!near.length) continue;
+      let left = -t.amount;
+      const amount = near[0].amount || 1;
+      if (left >= amount * 1.5) {
+        // Several months at once: the oldest unpaid first, then whatever's left on the last.
+        const unpaid = near.filter(open);
+        for (const [k, d] of unpaid.entries()) {
+          const share = k === unpaid.length - 1 ? left : Math.min(left, d.amount - paidOf(d));
+          if (share <= 0) break;
+          add(d, t, share);
+          left = round2(left - share);
+        }
+        if (left > 0.005) add(unpaid[unpaid.length - 1] ?? near[near.length - 1], t, left);
+        continue;
+      }
+      const nearest = near.reduce((best, d) => (Math.abs(dayDiff(d.date, t.date)) <= Math.abs(dayDiff(best.date, t.date)) ? d : best));
+      const later = near.filter((d) => d.date > nearest.date && open(d));
+      const earlier = near.filter((d) => d.date < nearest.date && open(d));
+      add(open(nearest) ? nearest : (later[0] ?? earlier[0] ?? nearest), t, left);
+    }
+  }
+  return out;
+}
+
+/**
+ * Charges matched to bills' due dates: your links first, then payments to each bill's payees (payeeAllocations), then
+ * matchBills's guess by name and amount for the rest. `matches` holds due dates paid in full; `partial` the ones
+ * payees have paid part of so far (an installment), with what's been paid.
+ */
+export function matchBillPayments(items: Expected[], txns: BankTxn[], links: Record<string, BillLink>, bills: Bill[] = []): { matches: Map<string, Match>; partial: Map<string, Match> } {
   const byId = new Map(txns.map((t) => [t.id, t]));
   const linked = new Map<string, BankTxn[]>();
   for (const [id, link] of Object.entries(links)) {
@@ -202,15 +268,25 @@ export function matchBillsWithLinks(items: Expected[], txns: BankTxn[], links: R
     const paid = round2(-ts.reduce((s, t) => s + t.amount, 0));
     out.set(item.key, { txn: sorted[0], txns: sorted, paid, diff: round2(paid - item.amount), manual: true });
   }
-  const auto = matchBills(items.filter((i) => !out.has(i.key)), txns.filter((t) => !(t.id in links)));
+  const partial = new Map<string, Match>();
+  const taken = new Set(Object.keys(links));
+  const byKey = new Map(items.map((i) => [i.key, i]));
+  for (const [key, a] of payeeAllocations(bills, items.filter((i) => !out.has(i.key)), txns, taken)) {
+    const item = byKey.get(key)!;
+    const sorted = [...a.txns].sort((x, y) => y.date.localeCompare(x.date));
+    const m: Match = { txn: sorted[0], txns: sorted, paid: a.paid, diff: round2(a.paid - item.amount) };
+    (a.paid >= item.amount * PAID_SHARE ? out : partial).set(key, m);
+    for (const t of a.txns) taken.add(t.id);
+  }
+  const auto = matchBills(items.filter((i) => !out.has(i.key) && !partial.has(i.key)), txns.filter((t) => !taken.has(t.id)));
   for (const [k, m] of auto) out.set(k, m);
-  return out;
+  return { matches: out, partial };
 }
 
 /** A bill's recent actual amounts (from cleared or linked charges), newest first, for updating its estimate. */
 export function recentActuals(bill: Bill, txns: BankTxn[], links: Record<string, BillLink>, today: string, days = 60): { due: string; paid: number }[] {
   const items = occurrences(bill.recurrence, addDays(today, -days), addDays(today, 7)).map((o): Expected => ({ key: billKey(bill.id, o.due), name: bill.name, date: o.due, amount: bill.amount }));
-  const matches = matchBillsWithLinks(items, txns, links);
+  const matches = matchBillsWithLinks(items, txns, links, [bill]);
   return items.flatMap((i) => {
     const m = matches.get(i.key);
     return m ? [{ due: i.date, paid: m.paid }] : [];

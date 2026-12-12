@@ -283,6 +283,8 @@ export function advisorContext(
         comesOutOf: billAccount(b, mp.billsAccounts.length > 0),
         ...(b.autopay ? { autopay: true } : {}),
         ...(b.note ? { note: scrubNumbers(b.note) } : {}),
+        // Merchant words whose charges pay it (none: matched by name and amount).
+        ...(b.payees?.length ? { payees: b.payees } : {}),
       };
     }),
     paidOffBills: budget.bills.filter((b) => b.paidOff && b.paidOff <= today).map((b) => `${b.name} (${r(monthlyAmount(b.amount, b.recurrence.frequency))}/mo, paid off ${b.paidOff})`),
@@ -327,7 +329,8 @@ export function advisorContext(
       : null,
     categories: mp.categories.filter((c) => c !== NOT_SPENDING),
     budgets: prefs.budgets,
-    repeatingChargesNotYetBills: repeating.map((x) => ({ name: x.name, perMonth: x.amount })),
+    repeatingChargesNotYetBills: repeating.map((x) => ({ name: x.name, perMonth: x.amount, lastCharged: x.last, nextExpected: x.next, times: x.charges.length })),
+    ...(prefs.ignoredRecurring.length ? { dismissedAsNotBills: prefs.ignoredRecurring } : {}),
     transactions: bankOn
       ? {
           format: 'date [pending] amount (negative = money out) category | description | account. Account and card numbers are blanked out as ••••.',

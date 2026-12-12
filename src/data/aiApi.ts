@@ -29,6 +29,22 @@ export interface AdvisorAnswer {
   billPlan: { billId: string; from: string }[];
   /** Category changes they asked for: a keyword rule (every transaction with its words, now and future) or specific transactions. */
   categorize: CategoryChange[];
+  /** Bills to add, when asked or for a payment that looks like a bill. */
+  newBills: NewBill[];
+  /** Payee words to add to existing bills whose payments aren't being matched. */
+  billPayees: { billId: string; payee: string; why: string }[];
+}
+
+export interface NewBill {
+  name: string;
+  amount: number;
+  frequency: 'monthly' | 'biweekly' | 'weekly' | 'yearly' | 'once';
+  /** YYYY-MM-DD */
+  firstDue: string;
+  autopay: boolean;
+  why: string;
+  /** Merchant words from the charge; empty when there's none yet. */
+  payee: string;
 }
 
 export interface CategoryChange {
