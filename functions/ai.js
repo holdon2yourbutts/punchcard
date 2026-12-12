@@ -282,6 +282,33 @@ const ADVISOR_SCHEMA = {
         },
       ],
     },
+    categorize: {
+      type: 'array',
+      description: 'Only when they ask to change transaction categories (or agree to a change you suggested): the changes to make. Otherwise empty.',
+      items: {
+        type: 'object',
+        properties: {
+          category: { type: 'string', description: 'One of their categories, or a new one in Title Case; "Not spending" for transfers and card payments.' },
+          keyword: {
+            type: 'string',
+            description: 'Lowercase words that all appear in the descriptions: every transaction with them gets the category, now and in future. Empty when only the listed transactions should change.',
+          },
+          transactions: {
+            type: 'array',
+            description: 'Specific transactions to change, from the snapshot lines (date and amount as shown, e.g. -42.10). Empty when using a keyword.',
+            items: {
+              type: 'object',
+              properties: { date: { type: 'string', format: 'date' }, amount: { type: 'number' } },
+              required: ['date', 'amount'],
+              additionalProperties: false,
+            },
+          },
+          label: { type: 'string', description: 'A few words for the change, e.g. "Netflix → Subscriptions".' },
+        },
+        required: ['category', 'keyword', 'transactions', 'label'],
+        additionalProperties: false,
+      },
+    },
     billPlan: {
       type: 'array',
       description: 'Only when proposing which money pays which bills: every bill whose source should change (or be set). Otherwise empty.',
@@ -296,7 +323,7 @@ const ADVISOR_SCHEMA = {
       },
     },
   },
-  required: ['reply', 'budgets', 'goal', 'billPlan'],
+  required: ['reply', 'budgets', 'goal', 'billPlan', 'categorize'],
   additionalProperties: false,
 };
 
@@ -339,7 +366,9 @@ What to do:
 
 Style: written for a phone. Plain text, short paragraphs or "- " bullets, no tables or headings, usually under 200 words. Warm and direct.
 
-Fill budgets only when proposing category limits (the complete set), goal only when proposing a savings plan they could adopt as a monthly set-aside (a fund for a big yearly bill counts), and billPlan only when proposing which paycheck pays which bills (just the bills that change); otherwise leave budgets and billPlan empty and goal null. The reply should describe any proposal, since the app shows the numbers with an Apply button.`;
+Changing categories: when they ask you to recategorize transactions ("put the Target runs in Household", "that Zelle is rent, not spending"), fill categorize. Use a keyword when every transaction from that merchant should change, now and in future; list specific transactions (date and amount from the lines) when only those should, like one Amazon order that was a gift. Use their category names; a new one only when nothing fits. Say in the reply what will change; the app shows it with an Apply button and changes nothing until they tap it. Never fill categorize unasked, but you may suggest a change in the reply and fill it once they agree.
+
+Fill budgets only when proposing category limits (the complete set), goal only when proposing a savings plan they could adopt as a monthly set-aside (a fund for a big yearly bill counts), and billPlan only when proposing which paycheck pays which bills (just the bills that change); otherwise leave budgets, billPlan and categorize empty and goal null. The reply should describe any proposal, since the app shows the numbers with an Apply button.`;
 
 export const aiAdvisor = onCall({ secrets: [anthropicKey], timeoutSeconds: 300, memory: '512MiB' }, async (req) => {
   const uid = await requireMember(req);

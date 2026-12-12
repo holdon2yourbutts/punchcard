@@ -27,6 +27,17 @@ export interface AdvisorAnswer {
   goal: AdvisorGoal | null;
   /** Which money should pay which bills: 'check1', 'check2', or an income id. */
   billPlan: { billId: string; from: string }[];
+  /** Category changes they asked for: a keyword rule (every transaction with its words, now and future) or specific transactions. */
+  categorize: CategoryChange[];
+}
+
+export interface CategoryChange {
+  category: string;
+  /** Lowercase words; empty when only `transactions` change. */
+  keyword: string;
+  /** Specific transactions, by date and amount as Claude saw them. */
+  transactions: { date: string; amount: number }[];
+  label: string;
 }
 
 export interface ChatTurn {

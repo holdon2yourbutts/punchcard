@@ -7,7 +7,8 @@ import type { useMoney } from '../data/useMoney';
 import { usePaychecks } from '../data/usePaychecks';
 import { deleteChat, markSuggestionUsed, saveChat, settled, saveSuggestions, watchChats, watchSuggestions, type Suggestions } from '../data/store';
 import { useUserData } from '../data/userData';
-import { categoryList } from '../engine/bank';
+import { assignCategory, categoryList, hasKeyword } from '../engine/bank';
+import { usableKeyword } from '../engine/claudeData';
 import { isDate } from '../engine/dates';
 import { fmtDate, money } from './format';
 import CostConfirm from './CostConfirm';
@@ -17,12 +18,13 @@ interface Turn extends ChatTurn {
   budgets?: AdvisorAnswer['budgets'];
   goal?: AdvisorAnswer['goal'];
   billPlan?: AdvisorAnswer['billPlan'];
+  categorize?: AdvisorAnswer['categorize'];
   /** What was applied from this answer. */
   applied?: Applied[];
 }
 
-type Applied = 'budgets' | 'goal' | 'bills';
-const APPLIED: Applied[] = ['budgets', 'goal', 'bills'];
+type Applied = 'budgets' | 'goal' | 'bills' | 'categories';
+const APPLIED: Applied[] = ['budgets', 'goal', 'bills', 'categories'];
 
 const STARTERS = ['Draft budgets for my categories', 'Which paycheck should pay which bills?', 'I want to save $1,000 for Christmas', 'Where can I cut back?'];
 const newId = () => (crypto.randomUUID?.() ?? String(Date.now() + Math.random())).slice(0, 8);
@@ -55,12 +57,29 @@ function cleanBillPlan(v: unknown): AdvisorAnswer['billPlan'] | undefined {
   return out.length ? out : undefined;
 }
 
+function cleanCategorize(v: unknown): AdvisorAnswer['categorize'] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out = v
+    .filter((c) => c && typeof c.category === 'string' && c.category.trim())
+    .map((c) => ({
+      category: String(c.category).trim().slice(0, 40),
+      keyword: typeof c.keyword === 'string' ? c.keyword.trim().toLowerCase().slice(0, 60) : '',
+      transactions: (Array.isArray(c.transactions) ? c.transactions : [])
+        .filter((x: { date?: unknown; amount?: unknown }) => isDate(x?.date) && typeof x?.amount === 'number')
+        .slice(0, 50)
+        .map((x: { date: string; amount: number }) => ({ date: x.date, amount: x.amount })),
+      label: typeof c.label === 'string' ? c.label.slice(0, 80) : '',
+    }))
+    .filter((c) => c.keyword || c.transactions.length);
+  return out.length ? out : undefined;
+}
+
 function cleanTurn(t: unknown): Turn | null {
   if (!t || typeof t !== 'object') return null;
   const o = t as Record<string, unknown>;
   if ((o.role !== 'user' && o.role !== 'assistant') || typeof o.text !== 'string') return null;
   const applied = Array.isArray(o.applied) ? o.applied.filter((a): a is Applied => APPLIED.includes(a)) : undefined;
-  return { role: o.role, text: o.text, budgets: cleanBudgets(o.budgets), goal: cleanGoal(o.goal), billPlan: cleanBillPlan(o.billPlan), applied };
+  return { role: o.role, text: o.text, budgets: cleanBudgets(o.budgets), goal: cleanGoal(o.goal), billPlan: cleanBillPlan(o.billPlan), categorize: cleanCategorize(o.categorize), applied };
 }
 
 /** The latest saved chats by user, so a remounted card shows them at once. */
@@ -274,6 +293,33 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
       const bill = budget.bills.find((b) => b.id === p.billId);
       return bill && sourceName(p.from) ? [{ bill, from: p.from }] : [];
     });
+
+  /** The transactions a proposed category change touches: every one with its keyword, or the listed ones. */
+  const touched = (c: NonNullable<AdvisorAnswer['categorize']>[number]) => {
+    const txns = bank?.transactions ?? [];
+    const keyword = c.keyword ? usableKeyword(c.keyword, txns) : null;
+    const listed = c.transactions.flatMap((x) => txns.filter((t) => t.date === x.date && Math.abs(t.amount - x.amount) < 0.005));
+    return { keyword, listed, count: keyword ? txns.filter((t) => hasKeyword(t.description, keyword)).length : listed.length };
+  };
+
+  /** Apply Claude's category changes: keyword rules (now and future) and single transactions, saved like a change in Transactions. */
+  const applyCategories = async (i: number, changes: NonNullable<AdvisorAnswer['categorize']>) => {
+    setError('');
+    const txns = bank?.transactions ?? [];
+    let next = { byTxn: bankPrefs.byTxn, rules: bankPrefs.rules, custom: bankPrefs.custom };
+    for (const c of changes) {
+      const { keyword, listed } = touched(c);
+      if (!keyword && !listed.length) continue;
+      next = assignCategory(next, listed, c.category, keyword, txns);
+    }
+    try {
+      await settled(saveBankPrefs(next), failLater);
+      markApplied(i, 'categories');
+    } catch (e) {
+      console.error(e);
+      setError("Couldn't save. Check your connection and try again.");
+    }
+  };
 
   const applyBills = async (i: number, plan: AdvisorAnswer['billPlan']) => {
     setError('');
@@ -528,6 +574,34 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
                   <p className="status saved small">✓ Applied. See the monthly plan, or change it in Bills &amp; Income.</p>
                 ) : (
                   <button type="button" onClick={() => applyBills(i, t.billPlan!)}>Pay bills from these paychecks</button>
+                )}
+              </div>
+            )}
+            {t.categorize && (
+              <div className="proposal">
+                <table className="breakdown">
+                  <thead><tr><th>Change</th><th className="num">Transactions</th></tr></thead>
+                  <tbody>
+                    {t.categorize.map((c, k) => {
+                      const { keyword, count } = touched(c);
+                      return (
+                        <tr key={k}>
+                          <td>
+                            {c.label || `→ ${c.category}`}
+                            <span className="muted small"> · {keyword ? `every "${keyword}", now and future` : 'just these'}</span>
+                          </td>
+                          <td className="num">{count || <span className="muted small">none found</span>}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {t.applied?.includes('categories') ? (
+                  <p className="status saved small">✓ Categories changed. Undo or adjust them in Transactions.</p>
+                ) : (
+                  <button type="button" disabled={!t.categorize.some((c) => touched(c).count > 0)} onClick={() => applyCategories(i, t.categorize!)}>
+                    Apply these categories
+                  </button>
                 )}
               </div>
             )}
