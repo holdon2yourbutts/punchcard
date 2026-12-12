@@ -331,8 +331,13 @@ export function categoryOf(t: BankTxn, choices: CategoryChoices = NO_CHOICES): {
   return { category: categorize(t.description), source: 'guess' };
 }
 
-/** Every category to choose from: built-ins, then yours, then Not spending. */
-export const categoryList = (choices: CategoryChoices = NO_CHOICES) => [...new Set([...CATEGORIES, ...choices.custom.filter((c) => c !== NOT_SPENDING)]), NOT_SPENDING];
+/**
+ * Every category to choose from: built-ins, then yours, then Not spending. Categories your rules or single
+ * transactions still use count as yours even if they've dropped off the custom list (a save on 2026-12-11 could
+ * shorten it), so none goes missing from the pickers.
+ */
+export const categoryList = (choices: CategoryChoices = NO_CHOICES) =>
+  [...new Set([...CATEGORIES, ...choices.custom, ...Object.values(choices.rules), ...Object.values(choices.byTxn)].filter((c) => c && c !== NOT_SPENDING)), NOT_SPENDING];
 
 /**
  * Sets (or with category null, clears back to automatic) the category of the given transactions. With a `keyword`,

@@ -5,6 +5,7 @@ import { deleteDoc, doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/fi
 import { httpsCallable } from 'firebase/functions';
 import { app, db, functions } from '../firebase';
 import { patchData } from './patch';
+import { writePatch } from './store';
 import { notifyPrefsFromDoc } from './parse';
 import type { NotifyPrefs } from '../engine/alerts';
 
@@ -116,8 +117,7 @@ export function watchNotifyPrefs(uid: string, onData: (p: NotifyPrefs) => void, 
 }
 
 export function saveNotifyPrefs(uid: string, patch: Partial<NotifyPrefs>): Promise<void> {
-  const { data, fields } = patchData(patch);
-  return setDoc(prefsRef(uid), data, { mergeFields: fields });
+  return writePatch(prefsRef(uid), patchData(patch));
 }
 
 /** Tapping a notification while the app is open: the service worker asks it to go to that screen. */

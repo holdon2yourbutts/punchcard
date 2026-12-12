@@ -10,10 +10,10 @@
 //   users/{uid}/splits/{txnId}     Split: a charge divided across categories, from a receipt (with its items) or by hand
 //   users/{uid}/receipts/{id}     LooseReceipt: a scanned receipt waiting for its charge, or paid with cash or another account
 //   users/{uid}/advisorChats/{id}  Ask Claude conversations: title, updated (ms), turns; deleted 30 days after the last message
-import { arrayUnion, collection, deleteDoc, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, deleteField } from 'firebase/firestore';
+import { arrayUnion, collection, deleteDoc, doc, documentId, onSnapshot, query, serverTimestamp, setDoc, where, deleteField, writeBatch, type DocumentReference } from 'firebase/firestore';
 import type { Payslip, Payslips } from '../engine/payslips';
 import { db } from '../firebase';
-import { itemsPatch, patchData, withOrder } from './patch';
+import { itemsPatch, patchData, withOrder, type Patch } from './patch';
 import { chatFrom, chatTitle, isExpired, MAX_TURNS, pruneChats, type SavedChat } from './advisorChats';
 import type { BankPrefs, BankSnapshot } from '../engine/bank';
 import { sortRates, type RateChange } from '../engine/rates';
@@ -132,13 +132,26 @@ export function watchBudget(uid: string, onData: (b: Budget) => void, onError: (
  */
 export function saveBudget(uid: string, patch: Partial<Budget>, before?: Budget): Promise<void> {
   const { bills, ...rest } = patch;
-  const { data, fields } = patchData(rest);
+  const p = patchData(rest);
   if (bills) {
     const b = itemsPatch('billsById', withOrder(bills), billsMapped.get(uid) && before ? before.bills : null, ['paid', 'unpaid']);
-    Object.assign(data, b.data);
-    fields.push(...b.fields);
+    Object.assign(p.data, b.data);
+    p.fields.push(...b.fields);
+    Object.assign(p.appends, b.appends);
   }
-  return setDoc(budgetRef(uid), data, { mergeFields: fields });
+  return writePatch(budgetRef(uid), p);
+}
+
+/**
+ * Writes a partial save (patch.ts) as one batch: the plain fields replaced exactly (mergeFields), then the list items
+ * added or removed (arrayUnion / arrayRemove) with merge, which leaves the rest of each list alone. Under mergeFields
+ * those would clear the list first. A batch also saves offline and syncs later, like a single write.
+ */
+export function writePatch(ref: DocumentReference, { data, fields, appends }: Patch): Promise<void> {
+  const batch = writeBatch(db);
+  batch.set(ref, data, { mergeFields: fields });
+  if (Object.keys(appends).length) batch.set(ref, appends, { merge: true });
+  return batch.commit();
 }
 
 // ---- Bank (SimpleFIN) ----
@@ -158,8 +171,7 @@ export function watchBankPrefs(uid: string, onData: (p: BankPrefs) => void, onEr
  * a copy loaded before it ran would undo it.
  */
 export function saveBankPrefs(uid: string, patch: Partial<BankPrefs>, before?: BankPrefs): Promise<void> {
-  const { data, fields } = patchData(patch, before as unknown as Record<string, unknown> | undefined);
-  return setDoc(bankPrefsRef(uid), data, { mergeFields: fields });
+  return writePatch(bankPrefsRef(uid), patchData(patch, before as unknown as Record<string, unknown> | undefined));
 }
 
 // ---- Split charges ----

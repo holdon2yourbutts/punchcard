@@ -17,17 +17,23 @@ export function changedKeys(before: Record<string, unknown>, after: Record<strin
 }
 
 /**
- * A partial save for a settings document: the data, and the field mask for setDoc's `mergeFields`. Only the fields
- * named in `patch` are written, so other fields stay as they are. With `before` (the copy the patch was made from),
- * maps in KEYED are written only at the keys that changed, and lists in LISTS gain and lose only the items that
- * changed. A field (or key) set to undefined is deleted.
+ * A partial save for a settings document (see writePatch in store.ts): `data` and its field mask for setDoc's
+ * `mergeFields`, which replaces exactly those fields; and `appends`, list items to add or remove (arrayUnion /
+ * arrayRemove), which must be written apart with `merge: true`. (Under mergeFields a masked field that holds only an
+ * append is cleared first, so each save would leave just the newest item.) Only the fields named in `patch` are
+ * written. With `before` (the copy the patch was made from), maps in KEYED are written only at the keys that changed,
+ * and lists in LISTS gain and lose only the items that changed. A field (or key) set to undefined is deleted.
  */
-export function patchData(
-  patch: Record<string, unknown>,
-  before?: Record<string, unknown>,
-): { data: Record<string, unknown>; fields: (string | FieldPath)[] } {
+export interface Patch {
+  data: Record<string, unknown>;
+  fields: (string | FieldPath)[];
+  appends: Record<string, unknown>;
+}
+
+export function patchData(patch: Record<string, unknown>, before?: Record<string, unknown>): Patch {
   const data: Record<string, unknown | FieldValue> = {};
   const fields: (string | FieldPath)[] = [];
+  const appends: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(patch)) {
     const old = before?.[k];
     if (KEYED.has(k) && isMap(v) && isMap(old)) {
@@ -43,8 +49,7 @@ export function patchData(
         data[k] = JSON.parse(JSON.stringify(v));
         fields.push(k);
       } else if (added.length || removed.length) {
-        data[k] = added.length ? arrayUnion(...added) : arrayRemove(...removed);
-        fields.push(k);
+        appends[k] = added.length ? arrayUnion(...added) : arrayRemove(...removed);
       }
     } else {
       // JSON round trip drops undefined inside the value, which Firestore won't store.
@@ -54,7 +59,7 @@ export function patchData(
   }
   data.updatedAt = serverTimestamp();
   fields.push('updatedAt');
-  return { data, fields };
+  return { data, fields, appends };
 }
 
 const clean = (v: unknown) => JSON.parse(JSON.stringify(v));
@@ -77,10 +82,12 @@ export function itemsPatch<T extends { id: string }>(
   after: T[],
   before: T[] | null,
   lists: readonly string[] = [],
-): { data: Record<string, unknown>; fields: (string | FieldPath)[] } {
-  if (!before) return { data: { [field]: Object.fromEntries(after.map((x) => [x.id, clean(x)])) }, fields: [field] };
+): Patch {
+  if (!before) return { data: { [field]: Object.fromEntries(after.map((x) => [x.id, clean(x)])) }, fields: [field], appends: {} };
   const map: Record<string, unknown> = {};
   const fields: (string | FieldPath)[] = [];
+  /** Paid dates added or removed, by item: written apart (see patchData). */
+  const adds: Record<string, Record<string, unknown>> = {};
   const old = new Map(before.map((x) => [x.id, x as Record<string, unknown>]));
   const now = new Map(after.map((x) => [x.id, x as Record<string, unknown>]));
   for (const id of old.keys()) {
@@ -103,7 +110,11 @@ export function itemsPatch<T extends { id: string }>(
         const added = v.filter((x) => !prev.includes(x));
         const removed = prev.filter((x) => !v.includes(x));
         if (!added.length && !removed.length) continue; // same dates in another order
-        props[k] = added.length && removed.length ? clean(v) : added.length ? arrayUnion(...added) : arrayRemove(...removed);
+        if (added.length && removed.length) props[k] = clean(v);
+        else {
+          adds[id] = { ...adds[id], [k]: added.length ? arrayUnion(...added) : arrayRemove(...removed) };
+          continue;
+        }
       } else {
         props[k] = v === undefined ? deleteField() : clean(v);
       }
@@ -111,5 +122,9 @@ export function itemsPatch<T extends { id: string }>(
     }
     if (Object.keys(props).length) map[id] = props;
   }
-  return fields.length ? { data: { [field]: map }, fields } : { data: {}, fields: [] };
+  return {
+    data: fields.length ? { [field]: map } : {},
+    fields,
+    appends: Object.keys(adds).length ? { [field]: adds } : {},
+  };
 }

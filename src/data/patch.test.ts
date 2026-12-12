@@ -37,9 +37,13 @@ describe('patchData', () => {
     it('skips a map with no changes', () => {
       expect(patchData({ rules: { ...before.rules } }, before).fields).toEqual(['updatedAt']);
     });
-    it('adds or removes single categories', () => {
-      expect(eq(patchData({ custom: ['Kids', 'Pets'] }, before).data.custom, arrayUnion('Pets'))).toBe(true);
-      expect(eq(patchData({ custom: [] }, before).data.custom, arrayRemove('Kids'))).toBe(true);
+    it('adds or removes single categories, apart from the masked write', () => {
+      const add = patchData({ custom: ['Kids', 'Pets'] }, before);
+      expect(eq(add.appends.custom, arrayUnion('Pets'))).toBe(true);
+      // Never in the mergeFields mask or data: a masked list holding only an append is cleared first, leaving one item.
+      expect(add.fields).toEqual(['updatedAt']);
+      expect('custom' in add.data).toBe(false);
+      expect(eq(patchData({ custom: [] }, before).appends.custom, arrayRemove('Kids'))).toBe(true);
       expect(patchData({ custom: ['Pets'] }, before).data.custom).toEqual(['Pets']);
     });
   });
@@ -75,9 +79,11 @@ describe('itemsPatch', () => {
     expect(has(fields, path('billsById', 'r', 'amount'))).toBe(true);
     expect(data.billsById).toEqual({ r: { amount: 1550 } });
   });
-  it('adds a paid date on its own, so marks from two devices both count', () => {
-    const { data } = itemsPatch('billsById', [{ ...rent, paid: ['2026-11-01', '2026-12-01'] }, phone], [rent, phone], ['paid']);
-    expect(eq((data.billsById as Record<string, Record<string, unknown>>).r.paid, arrayUnion('2026-12-01'))).toBe(true);
+  it('adds a paid date on its own, keeping the earlier ones (not in the masked write)', () => {
+    const { data, fields, appends } = itemsPatch('billsById', [{ ...rent, paid: ['2026-11-01', '2026-12-01'] }, phone], [rent, phone], ['paid']);
+    expect(eq((appends.billsById as Record<string, Record<string, unknown>>).r.paid, arrayUnion('2026-12-01'))).toBe(true);
+    expect(fields).toEqual([]);
+    expect(data).toEqual({});
   });
   it('adds and removes bills at their own keys', () => {
     const water = { id: 'w', name: 'Water', amount: 40, paid: [], order: 2 };

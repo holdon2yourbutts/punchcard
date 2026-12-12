@@ -319,3 +319,12 @@ describe('dedupeTxns', () => {
     expect(out.map((t) => `${t.account} ${t.description}`)).toEqual(['a1 TARGET', 'a2 ONLY IN THE SECOND LINK', 'sav TARGET']);
   });
 });
+
+describe('categoryList keeps categories in use', () => {
+  it("lists a category a rule or a charge uses even when it's missing from the custom list", () => {
+    const list = categoryList({ custom: ['Kids'], rules: { netflix: 'Subscriptions' }, byTxn: { t1: 'Pets', t2: NOT_SPENDING } });
+    expect(list).toEqual(expect.arrayContaining(['Kids', 'Subscriptions', 'Pets']));
+    expect(list[list.length - 1]).toBe(NOT_SPENDING);
+    expect(list.filter((c) => c === NOT_SPENDING)).toHaveLength(1);
+  });
+});
