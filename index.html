@@ -4,8 +4,10 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <!-- viewport-fit=cover lets the bottom tab bar sit above the iPhone home indicator via env(safe-area-inset-bottom) -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- viewport-fit=cover lets the bottom tab bar sit above the iPhone home indicator via env(safe-area-inset-bottom).
+         No pinch-zoom, and no zooming out to fit something too wide: the app is laid out for the phone's width.
+         (iOS Safari ignores user-scalable; src/main.tsx and touch-action in App.css cover it there.) -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <meta name="description" content="Log hours and project pay" />
     <meta name="theme-color" content="#f7f7f5" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#141413" media="(prefers-color-scheme: dark)" />

@@ -1,4 +1,6 @@
 *, *::before, *::after { box-sizing: border-box; }
+/* Scrolling only: no pinch-zoom (and no double-tap zoom). */
+html, body, body * { touch-action: pan-x pan-y; }
 main { max-width: 720px; margin: 0 auto; padding: 12px 16px calc(32px + env(safe-area-inset-bottom)); }
 /* Nothing inside may widen the page: iOS Safari would zoom the whole layout out to fit it instead of scrolling.
    clip (not hidden) keeps sticky bars working and doesn't make main a scroll box. */
