@@ -16,7 +16,7 @@ const newId = () => (crypto.randomUUID?.() ?? String(Date.now() + Math.random())
 
 /** Budgeting in one place: safe to spend, spending against budgets, the monthly plan, repeating charges. */
 export default function BudgetView() {
-  const { budget, saveBudget, bank, bankPrefs, saveBankPrefs, partner } = useUserData();
+  const { budget, saveBudget, bank, bankPrefs, saveBankPrefs, peerUid } = useUserData();
   const mp = useMoney();
   const { today, y, m, safe, checking, status, plan, repeating } = mp;
   const [message, setMessage] = useState('');
@@ -77,7 +77,7 @@ export default function BudgetView() {
           onRestore={() => setIgnored([])}
         />
       )}
-      {partner && <SentPlans />}
+      {peerUid && <SentPlans />}
       {plan && <MonthPlanCard plan={plan} extra={mp.extraPay} takeHome={mp.takeHome} />}
     </>
   );

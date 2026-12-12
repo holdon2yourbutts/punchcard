@@ -11,7 +11,7 @@ import { categoryList } from '../engine/bank';
 import { isDate } from '../engine/dates';
 import { fmtDate, money } from './format';
 import CostConfirm from './CostConfirm';
-import { sendToOwner } from '../data/inbox';
+import { sendTo } from '../data/inbox';
 
 interface Turn extends ChatTurn {
   budgets?: AdvisorAnswer['budgets'];
@@ -114,7 +114,7 @@ const drafts = new Map<string, string>();
  */
 export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof useMoney>; onClose: () => void }) {
   // Chats and suggestions belong to whoever is signed in (a partner has her own, private ones).
-  const { selfUid: uid, uid: ownerUid, partner: readOnly, ownerName, selfName, peerUid, peerName, env, budget, saveBudget, bank, bankPrefs, saveBankPrefs } = useUserData();
+  const { selfUid: uid, uid: ownerUid, selfName, peerUid, peerName, env, budget, saveBudget, bank, bankPrefs, saveBankPrefs } = useUserData();
   /** Who's asking, so Claude knows whose income and accounts are whose. */
   const asking = { self: uid, owner: ownerUid, peerName, hasPeer: !!peerUid };
 
@@ -133,6 +133,8 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
   /** Replies and budget plans a partner sent the owner this session (by chat, turn and kind). */
   const [sent, setSent] = useState<Set<string>>(new Set());
   const [sending, setSending] = useState(false);
+  /** Picking messages to share with the other person: the turn indexes ticked (null when not sharing). */
+  const [sharing, setSharing] = useState<Set<number> | null>(null);
   /** A save that was queued offline and then turned down once back online. */
   const failLater = () => setError("That didn’t save once you were back online. Check it and try again.");
   /** A question held back by the cost warning, with the chat it goes after. */
@@ -285,24 +287,31 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
     }
   };
 
-  /** A partner sends a reply (with the question she asked) or Claude's budget plan to the owner (src/data/inbox.ts). */
-  const sendToThem = async (i: number, kind: 'note' | 'budget') => {
+  /**
+   * Send the other person (src/data/inbox.ts) a reply with the question before it, Claude's budget plan, or the
+   * conversation's picked messages (`picked`, turn indexes).
+   */
+  const sendToThem = async (i: number, kind: 'note' | 'budget' | 'chat', picked?: number[]) => {
+    if (!peerUid) return;
     const t = turns[i];
     const question = turns.slice(0, i).reverse().find((x) => x.role === 'user')?.text ?? '';
     setSending(true);
     setError('');
     try {
-      const write = sendToOwner(ownerUid, uid, selfName, {
-        kind,
-        text: t.text,
-        question,
-        ...(kind === 'budget' && t.budgets ? { budgets: Object.fromEntries(t.budgets.map((b) => [b.category, b.amount])) } : {}),
-      }).then(() => undefined);
-      await settled(write, () => setError(`That didn't reach ${ownerName}. Check your connection and send it again.`));
+      const write = sendTo(peerUid, uid, selfName, kind === 'chat'
+        ? { kind, text: '', turns: (picked ?? []).sort((a, b) => a - b).map((j) => ({ role: turns[j].role, text: turns[j].text })) }
+        : {
+            kind,
+            text: t.text,
+            question,
+            ...(kind === 'budget' && t.budgets ? { budgets: Object.fromEntries(t.budgets.map((b) => [b.category, b.amount])) } : {}),
+          }).then(() => undefined);
+      await settled(write, () => setError(`That didn't reach ${peerName}. Check your connection and send it again.`));
       setSent((x) => new Set(x).add(`${chatId}:${i}:${kind}`));
+      if (kind === 'chat') setSharing(null);
     } catch (e) {
       console.error(e);
-      setError(`Couldn't send that to ${ownerName}. Check your connection and try again.`);
+      setError(`Couldn't send that to ${peerName}. Check your connection and try again.`);
     } finally {
       setSending(false);
     }
@@ -372,7 +381,12 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
       <div className="sheet-head">
         <h2>Ask Claude</h2>
         <div className="sheet-actions">
-          {turns.length > 0 && !showHistory && (
+          {turns.length > 0 && !showHistory && peerUid && (
+            <button type="button" className="link" disabled={busy} aria-pressed={!!sharing} onClick={() => setSharing(sharing ? null : new Set(turns.map((_, j) => j)))}>
+              {sharing ? 'Cancel' : 'Share'}
+            </button>
+          )}
+          {turns.length > 0 && !showHistory && !sharing && (
             <button type="button" className="link" disabled={busy} onClick={startNew}>New chat</button>
           )}
           <button type="button" className="link" disabled={busy} aria-pressed={showHistory} onClick={() => setShowHistory((v) => !v)}>
@@ -412,16 +426,42 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
       {turns.length === 0 && !showHistory && (
         <p className="muted small">Ask about your budget, a goal, your hours, or whether you can afford something.</p>
       )}
+      {sharing && !showHistory && (
+        <div className="share-bar">
+          <span className="muted small">
+            {sharing.size} of {turns.length} message{turns.length === 1 ? '' : 's'} picked. Only these go to {peerName}; the rest of your chat stays private.
+          </span>
+          <button type="button" disabled={sending || !sharing.size} onClick={() => sendToThem(-1, 'chat', [...sharing])}>
+            {sending ? 'Sending…' : `Send to ${peerName}`}
+          </button>
+        </div>
+      )}
+      {!sharing && sent.has(`${chatId}:-1:chat`) && <p className="status saved small">✓ Conversation sent to {peerName}</p>}
       <div className="chat" hidden={showHistory}>
         {turns.map((t, i) => (
-          <div key={i} ref={i === turns.length - 1 ? lastRef : undefined} className={`bubble ${t.role}`}>
+          <div key={i} ref={i === turns.length - 1 ? lastRef : undefined} className={`bubble ${t.role}${sharing && !sharing.has(i) ? ' unpicked' : ''}`}>
+            {sharing && (
+              <label className="check share-pick">
+                <input
+                  type="checkbox"
+                  checked={sharing.has(i)}
+                  onChange={(e) => {
+                    const next = new Set(sharing);
+                    if (e.target.checked) next.add(i);
+                    else next.delete(i);
+                    setSharing(next);
+                  }}
+                />
+                Include
+              </label>
+            )}
             <div className="bubble-text">{t.text}</div>
-            {readOnly && t.role === 'assistant' && (
+            {peerUid && !sharing && t.role === 'assistant' && (
               <p className="small bubble-send">
                 {sent.has(`${chatId}:${i}:note`) ? (
-                  <span className="status saved">✓ Sent to {ownerName}</span>
+                  <span className="status saved">✓ Sent to {peerName}</span>
                 ) : (
-                  <button type="button" className="code-link" disabled={sending} onClick={() => sendToThem(i, 'note')}>Send to {ownerName}</button>
+                  <button type="button" className="code-link" disabled={sending} onClick={() => sendToThem(i, 'note')}>Send to {peerName}</button>
                 )}
               </p>
             )}
@@ -447,11 +487,11 @@ export default function AdvisorCard({ mp, onClose }: { mp: ReturnType<typeof use
                 ) : (
                   <div className="row-buttons">
                     <button type="button" onClick={() => applyBudgets(i, t.budgets!)}>Apply these budgets</button>
-                    {/* A partner can also ask the owner first. */}
-                    {readOnly && (sent.has(`${chatId}:${i}:budget`) ? (
-                      <span className="status saved small">✓ Sent to {ownerName}</span>
+                    {/* Or ask the other person first. */}
+                    {peerUid && (sent.has(`${chatId}:${i}:budget`) ? (
+                      <span className="status saved small">✓ Sent to {peerName}</span>
                     ) : (
-                      <button type="button" className="ghost" disabled={sending} onClick={() => sendToThem(i, 'budget')}>Send to {ownerName} for review</button>
+                      <button type="button" className="ghost" disabled={sending} onClick={() => sendToThem(i, 'budget')}>Send to {peerName} for review</button>
                     ))}
                   </div>
                 )}

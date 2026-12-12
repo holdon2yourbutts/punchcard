@@ -20,7 +20,7 @@ const SOON_MAX = 6;
 
 /** A glance: four numbers that each open their page, what's due in the next two weeks, and anything needing attention. */
 export default function HomeView() {
-  const { env, tax, budget, bank, partner } = useUserData();
+  const { env, tax, budget, bank } = useUserData();
   const mp = useMoney();
   const { today, safe, status, checking, repeating, coverage } = mp;
   const billsShort = !!coverage && coverage.short > 0;
@@ -65,7 +65,7 @@ export default function HomeView() {
 
   return (
     <>
-      {!partner && <InboxCard />}
+      <InboxCard />
       <div className="tiles">
         {safe ? (
           <a className="tile" href={href({ view: 'budget' })}>

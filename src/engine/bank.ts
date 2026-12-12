@@ -270,6 +270,9 @@ const PREFIX = /^(?:(?:pos|debit|credit|card|check ?card|purchase|recurring|auth
 const GENERIC = new Set(['zelle', 'venmo', 'cash', 'app', 'online', 'mobile', 'internet', 'transfer', 'xfer', 'payment', 'pmt', 'bill', 'check', 'deposit', 'atm', 'the', 'to', 'from', 'des', 'id', 'indn', 'co']);
 const FILLER = new Set(['to', 'from', 'des', 'id', 'indn', 'co', 'the']);
 
+/** The merchant words of a keyword, without the ones that say how money moved ("payment spotify" → "spotify"). */
+export const merchantCore = (keyword: string): string => keyword.split(' ').filter((w) => w && !GENERIC.has(w)).join(' ');
+
 /**
  * The keyword to suggest for a description: its merchant word ("SAFEWAY #1234" → "safeway", "DOORDASH*THAI" →
  * "doordash", "SQ *BLUE BOTTLE" → "blue"). When the first word only says how money moved (Zelle, transfer…), the next

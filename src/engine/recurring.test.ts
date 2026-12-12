@@ -62,3 +62,20 @@ describe('findRecurring', () => {
     expect(billFromRecurring(r, 'x', today)).toEqual({ id: 'x', name: 'Netflix', amount: 15.49, recurrence: { frequency: 'monthly', start: '2026-11-14', end: null }, paid: [], added: today, autopay: true });
   });
 });
+
+describe('dismissed repeating charges stay dismissed', () => {
+  const today = '2026-12-11';
+  const spotify = (d: string, desc: string) => tx(d, -11.99, desc);
+
+  it('however the bank words the merchant', () => {
+    const txns = [spotify('2026-10-05', 'RECURRING PAYMENT SPOTIFY P1A2B3'), spotify('2026-11-05', 'SPOTIFY USA'), spotify('2026-12-05', 'SPOTIFY USA')];
+    expect(findRecurring(txns, [], {}, today).map((r) => r.key)).toEqual(['spotify']);
+    // Dismissed from the month the bank called it "RECURRING PAYMENT SPOTIFY":
+    expect(findRecurring(txns, [], {}, today, ['payment spotify'])).toEqual([]);
+  });
+  it('a bare payment word only matches itself', () => {
+    const zelle = [tx('2026-10-01', -500, 'ZELLE'), tx('2026-11-01', -500, 'ZELLE'), tx('2026-12-01', -500, 'ZELLE')];
+    const gym = [tx('2026-10-03', -25, 'PLANET FITNESS'), tx('2026-11-03', -25, 'PLANET FITNESS'), tx('2026-12-03', -25, 'PLANET FITNESS')];
+    expect(findRecurring([...zelle, ...gym], [], {}, today, ['zelle']).map((r) => r.key)).toEqual(['planet']);
+  });
+});

@@ -1,6 +1,6 @@
 // Repeating charges at the bank that aren't bills yet: subscriptions, memberships, a rent paid by Zelle. Found by
 // grouping charges by merchant and looking for a monthly rhythm at a steady amount.
-import { billKey, matchBillsWithLinks, nameMatches, suggestKeyword, type BankTxn, type BillLink, type Expected } from './bank';
+import { billKey, hasKeyword, matchBillsWithLinks, merchantCore, nameMatches, suggestKeyword, type BankTxn, type BillLink, type Expected } from './bank';
 import { occurrences, type Bill } from './budget';
 import { addDays, dayDiff } from './dates';
 
@@ -61,14 +61,18 @@ export function findRecurring(txns: BankTxn[], bills: Bill[], links: Record<stri
     occurrences(b.recurrence, from, addDays(today, 7)).map((o): Expected => ({ key: billKey(b.id, o.due), name: b.name, date: o.due, amount: b.amount })),
   );
   const covered = new Set([...Object.keys(links), ...[...matchBillsWithLinks(items, txns, links).values()].flatMap((m) => m.txns.map((t) => t.id))]);
+  // A dismissal covers the merchant however the bank words it ("SPOTIFY USA" and "RECURRING PAYMENT SPOTIFY"):
+  // by its merchant words, or the exact key when it has none ("zelle").
   const skip = new Set(ignored);
+  const cores = ignored.map(merchantCore).filter(Boolean);
+  const dismissed = (key: string, description: string) => skip.has(key) || cores.some((c) => hasKeyword(description, c));
 
   const groups = new Map<string, BankTxn[]>();
   for (const t of txns) {
     if (t.amount >= 0 || t.pending || t.date < from || covered.has(t.id)) continue;
     if (bills.some((b) => b.name.trim() && nameMatches(b.name, t.description))) continue;
     const key = suggestKeyword(t.description);
-    if (!key || skip.has(key)) continue;
+    if (!key || dismissed(key, t.description)) continue;
     groups.set(key, [...(groups.get(key) ?? []), t]);
   }
 

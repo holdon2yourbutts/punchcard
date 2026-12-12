@@ -54,21 +54,22 @@ service cloud.firestore {
       allow read: if isPartnerOf(userId) || isOwnerOf(userId);
     }
 
-    // A partner can send the owner things (src/data/inbox.ts): something Ask Claude said, or a budget plan. She can
-    // create them, as herself, new, in the expected shape and size, and read back only her own. Only the owner (the
-    // first rule) changes or deletes them.
+    // The two people send each other things (src/data/inbox.ts): an Ask Claude reply, a conversation or part of one,
+    // or a budget plan. The other person can create them in your inbox, as themselves, new, in the expected shape and
+    // size, and read back only their own. Only you (the first rule) change or delete what's in your inbox.
     match /users/{userId}/inbox/{id} {
-      allow create: if isPartnerOf(userId)
-        && request.resource.data.keys().hasOnly(['from', 'fromName', 'kind', 'text', 'question', 'budgets', 'created', 'status'])
+      allow create: if (isPartnerOf(userId) || isOwnerOf(userId))
+        && request.resource.data.keys().hasOnly(['from', 'fromName', 'kind', 'text', 'question', 'budgets', 'turns', 'created', 'status'])
         && request.resource.data.from == request.auth.uid
         && request.resource.data.status == 'new'
         && request.resource.data.created == request.time
-        && request.resource.data.kind in ['note', 'budget']
+        && request.resource.data.kind in ['note', 'budget', 'chat']
         && request.resource.data.fromName is string && request.resource.data.fromName.size() <= 80
         && request.resource.data.text is string && request.resource.data.text.size() <= 8000
         && request.resource.data.question is string && request.resource.data.question.size() <= 2000
-        && (!('budgets' in request.resource.data) || (request.resource.data.budgets is map && request.resource.data.budgets.size() <= 60));
-      allow read: if isPartnerOf(userId) && resource.data.from == request.auth.uid;
+        && (!('budgets' in request.resource.data) || (request.resource.data.budgets is map && request.resource.data.budgets.size() <= 60))
+        && (!('turns' in request.resource.data) || (request.resource.data.turns is list && request.resource.data.turns.size() <= 40));
+      allow read: if (isPartnerOf(userId) || isOwnerOf(userId)) && resource.data.from == request.auth.uid;
     }
 
     // The household link: readable by the partner it's about and the owner it names.

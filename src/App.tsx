@@ -73,7 +73,7 @@ const PARTNER_TABS: { view: View; label: string; icon: string }[] = [
   { view: 'more', label: 'More', icon: 'more' },
 ];
 const forViewer = (r: Route, partner: boolean): Route =>
-  partner && isWork(r.view) ? { view: 'paychecks' } : partner && r.view === 'inbox' ? { view: 'more' } : !partner && r.view === 'paychecks' ? { view: 'pay' } : r;
+  partner && isWork(r.view) ? { view: 'paychecks' } : !partner && r.view === 'paychecks' ? { view: 'pay' } : r;
 /** The last place visited on each page, so the Work switcher goes back to the day or period you were on. */
 const lastOfView = new Map<View, string>();
 

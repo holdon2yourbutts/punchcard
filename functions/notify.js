@@ -47,8 +47,8 @@ export async function loadSnapshot(db, uid, timeZone, now) {
     db.collection(`${self}/receipts`).get(),
     peer ? db.collection(`users/${peer}/receipts`).get() : none,
     db.collection(`${home}/days`).where(FieldPath.documentId(), '>=', start).where(FieldPath.documentId(), '<=', end).get(),
-    // What a partner sent: only the owner's inbox.
-    owner ? none : db.collection(`${self}/inbox`).where('status', '==', 'new').get(),
+    // What the other person sent this one.
+    db.collection(`${self}/inbox`).where('status', '==', 'new').get(),
   ]);
   // Transaction dates on their calendar, not the server's (UTC).
   const dayOf = (ms) => localNow(ms, timeZone).date;

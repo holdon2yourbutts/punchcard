@@ -42,7 +42,7 @@ function BudgetPlan({ item, onError }: { item: InboxItem; onError: (m: string) =
   return (
     <div className="proposal">
       <table className="breakdown">
-        <thead><tr><th>Category</th><th className="num">Now</th><th className="num">Hers</th><th /></tr></thead>
+        <thead><tr><th>Category</th><th className="num">Now</th><th className="num">{item.fromName}'s</th><th /></tr></thead>
         <tbody>
           {rows.map(([c, v]) => {
             const now = bankPrefs.budgets[c];
@@ -82,12 +82,12 @@ function BudgetPlan({ item, onError }: { item: InboxItem; onError: (m: string) =
           <button type="button" className="ghost" disabled={busy} onClick={reject}>{item.applied.length ? 'Done' : 'Reject'}</button>
         </div>
       )}
-      <p className="muted small">Categories not in her plan keep their current limits.</p>
+      <p className="muted small">Categories not in {item.fromName}'s plan keep their current limits.</p>
     </div>
   );
 }
 
-/** Things your partner sent from her Ask Claude, and budget plans to review. */
+/** What the other person sent: Ask Claude replies and conversations, and budget plans to review. */
 export default function InboxView() {
   const { uid } = useUserData();
   const items = useInbox();
@@ -102,7 +102,7 @@ export default function InboxView() {
   if (!items.length) {
     return (
       <section className="card">
-        <p className="muted">Nothing yet. When your partner sends you something from her Ask Claude, or a budget plan to review, it shows up here.</p>
+        <p className="muted">Nothing yet. When your partner sends you something from Ask Claude (a reply or a whole conversation), or a budget plan to review, it shows up here.</p>
       </section>
     );
   }
@@ -116,9 +116,19 @@ export default function InboxView() {
       {items.map((x) => (
         <section className="card inbox-item" key={x.id}>
           <p className="muted small">
-            <strong>{x.fromName}</strong> · {when(x.created)} · {x.kind === 'budget' ? 'Budget plan' : 'From her Ask Claude'}
+            <strong>{x.fromName}</strong> · {when(x.created)} · {x.kind === 'budget' ? 'Budget plan' : x.kind === 'chat' ? 'Ask Claude conversation' : 'From Ask Claude'}
           </p>
-          {x.question && <p className="muted small">She asked: “{x.question}”</p>}
+          {x.question && <p className="muted small">{x.fromName} asked: “{x.question}”</p>}
+          {x.kind === 'chat' && (
+            <div className="chat shared-chat">
+              {x.turns.map((t, i) => (
+                <div key={i} className={`bubble ${t.role}`}>
+                  <p className="muted small bubble-who">{t.role === 'user' ? x.fromName : 'Claude'}</p>
+                  <div className="bubble-text">{t.text}</div>
+                </div>
+              ))}
+            </div>
+          )}
           {x.text && <div className="bubble-text">{x.text}</div>}
           {x.kind === 'budget' && x.budgets && <BudgetPlan item={x} onError={setError} />}
           <p className="small">

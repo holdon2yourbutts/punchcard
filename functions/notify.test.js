@@ -83,6 +83,12 @@ describe('notifyUser', () => {
     expect(await notifyUser(db, 'p', NOON)).toBe(1);
     expect(pushes.map((x) => [x.token, x.data.title])).toEqual([['hers', 'Rent is due Sun, Dec 13']]);
 
+    // Something the owner shared reaches her too.
+    pushes.length = 0;
+    docs.set('users/p/inbox/c1', { kind: 'chat', fromName: 'Jordan', status: 'new' });
+    expect(await notifyUser(db, 'p', NOON + 3600_000)).toBe(1);
+    expect(pushes[0].data.title).toBe('Jordan shared an Ask Claude conversation');
+
     pushes.length = 0;
     await notifyUser(db, 'u', NOON);
     expect(pushes.some((x) => x.data.title.startsWith('Nothing logged'))).toBe(true); // the owner still gets it

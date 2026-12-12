@@ -1,6 +1,6 @@
-// Messages a partner sends the owner (users/{owner}/inbox/{id}): something Ask Claude told her, or a budget plan to
-// review. firestore.rules lets her create them (checked for shape and size) and read only her own; the owner reads,
-// applies, rejects and deletes them.
+// Things the two people in a household send each other (users/{recipient}/inbox/{id}): an Ask Claude reply, a whole
+// conversation or part of one, or a budget plan to review. firestore.rules lets the other person create them (checked
+// for shape and size) and read back only their own; the recipient reads, applies, rejects and deletes them.
 import { addDoc, collection, deleteDoc, doc, onSnapshot, query, serverTimestamp, updateDoc, where, type Timestamp } from 'firebase/firestore';
 import { db } from '../firebase';
 import { isMap, str } from './parse';
@@ -11,7 +11,7 @@ export interface InboxItem {
   id: string;
   from: string;
   fromName: string;
-  kind: 'note' | 'budget';
+  kind: 'note' | 'budget' | 'chat';
   /** What Claude said (or her note with a budget plan). */
   text: string;
   /** The question she asked Claude, for context. */
@@ -23,18 +23,22 @@ export interface InboxItem {
   status: InboxStatus;
   /** Categories of a budget plan already applied. */
   applied: string[];
+  /** A shared conversation (or the part picked): who said what. */
+  turns: { role: 'user' | 'assistant'; text: string }[];
 }
 
 /** Limits firestore.rules checks too. */
 export const TEXT_MAX = 8000;
 export const QUESTION_MAX = 2000;
 export const BUDGET_MAX = 60;
+export const TURNS_MAX = 40;
+export const TURN_MAX = 4000;
 
 const STATUSES: InboxStatus[] = ['new', 'read', 'applied', 'partial', 'rejected'];
 const inbox = (owner: string) => collection(db, 'users', owner, 'inbox');
 
 function itemFrom(id: string, d: Record<string, unknown>): InboxItem | null {
-  if (d.kind !== 'note' && d.kind !== 'budget') return null;
+  if (d.kind !== 'note' && d.kind !== 'budget' && d.kind !== 'chat') return null;
   const budgets = isMap(d.budgets)
     ? Object.fromEntries(Object.entries(d.budgets as Record<string, unknown>).filter((e): e is [string, number] => typeof e[1] === 'number' && Number.isFinite(e[1]) && e[1] > 0))
     : null;
@@ -50,12 +54,18 @@ function itemFrom(id: string, d: Record<string, unknown>): InboxItem | null {
     created: created?.toMillis?.() ?? 0,
     status: STATUSES.includes(d.status as InboxStatus) ? (d.status as InboxStatus) : 'new',
     applied: Array.isArray(d.applied) ? d.applied.filter((x): x is string => typeof x === 'string') : [],
+    turns: Array.isArray(d.turns)
+      ? d.turns.flatMap((t: unknown) => {
+          const x = t as { role?: unknown; text?: unknown };
+          return typeof x?.text === 'string' && (x.role === 'user' || x.role === 'assistant') ? [{ role: x.role, text: x.text }] : [];
+        })
+      : [],
   };
 }
 
 const newestFirst = (a: InboxItem, b: InboxItem) => (b.created || Infinity) - (a.created || Infinity);
 
-/** The owner's inbox, newest first. */
+/** This person's inbox, newest first. */
 export function watchInbox(owner: string, onData: (items: InboxItem[]) => void, onError: (e: Error) => void) {
   return onSnapshot(
     inbox(owner),
@@ -64,7 +74,7 @@ export function watchInbox(owner: string, onData: (items: InboxItem[]) => void, 
   );
 }
 
-/** What a partner has sent (to see whether it was applied), newest first. */
+/** What this person sent the other (to see whether it was read or applied), newest first. */
 export function watchSent(owner: string, self: string, onData: (items: InboxItem[]) => void, onError: (e: Error) => void) {
   return onSnapshot(
     query(inbox(owner), where('from', '==', self)),
@@ -73,24 +83,26 @@ export function watchSent(owner: string, self: string, onData: (items: InboxItem
   );
 }
 
-/** A partner sends something to the owner. */
-export function sendToOwner(owner: string, self: string, fromName: string, item: { kind: 'note' | 'budget'; text: string; question?: string; budgets?: Record<string, number> }) {
+/** One of the two sends something to the other (`to`: the recipient's uid). */
+export function sendTo(to: string, self: string, fromName: string, item: { kind: 'note' | 'budget' | 'chat'; text: string; question?: string; budgets?: Record<string, number>; turns?: { role: 'user' | 'assistant'; text: string }[] }) {
+  const turns = item.turns?.filter((t) => t.text.trim()).slice(-TURNS_MAX).map((t) => ({ role: t.role, text: t.text.slice(0, TURN_MAX) }));
   const budgets = item.budgets
     ? Object.fromEntries(Object.entries(item.budgets).filter(([c, v]) => c && v > 0).slice(0, BUDGET_MAX).map(([c, v]) => [c.slice(0, 40), Math.round(v * 100) / 100]))
     : null;
-  return addDoc(inbox(owner), {
+  return addDoc(inbox(to), {
     from: self,
     fromName: fromName.slice(0, 80),
     kind: item.kind,
     text: item.text.slice(0, TEXT_MAX),
     question: (item.question ?? '').slice(0, QUESTION_MAX),
     ...(budgets ? { budgets } : {}),
+    ...(turns?.length ? { turns } : {}),
     created: serverTimestamp(),
     status: 'new',
   });
 }
 
-/** The owner marks an item read, applied (all or some categories) or rejected. */
+/** The recipient marks an item read, applied (all or some categories) or rejected. */
 export function updateInboxItem(owner: string, id: string, patch: { status: InboxStatus; applied?: string[] }) {
   return updateDoc(doc(db, 'users', owner, 'inbox', id), patch);
 }

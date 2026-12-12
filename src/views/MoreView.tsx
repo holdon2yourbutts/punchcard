@@ -9,7 +9,7 @@ const LINKS: { to: Route; label: string; sub: string }[] = [
   { to: { view: 'flow' }, label: 'Cash flow', sub: 'Each month’s paychecks and bills, with your balance after each' },
   { to: { view: 'bills' }, label: 'Bills & income', sub: 'What repeats, and which paycheck pays it' },
   { to: { view: 'transactions' }, label: 'Transactions', sub: 'From your bank, with categories' },
-  { to: { view: 'inbox' }, label: 'Inbox', sub: 'What your partner sent you, and budget plans to review' },
+  { to: { view: 'inbox' }, label: 'Inbox', sub: 'What your partner sent you: Claude conversations and budget plans' },
   { to: { view: 'settings' }, label: 'Settings', sub: 'Personal info, pay rate, taxes, bank, important dates' },
 ];
 
@@ -18,6 +18,7 @@ const PARTNER_LINKS: { to: Route; label: string; sub: string }[] = [
   { to: { view: 'flow' }, label: 'Cash flow', sub: 'Each month’s paychecks and bills, with the balance after each' },
   { to: { view: 'bills' }, label: 'Bills & income', sub: 'What repeats, and which paycheck pays it' },
   { to: { view: 'transactions' }, label: 'Transactions', sub: 'Yours and the shared accounts, with categories' },
+  { to: { view: 'inbox' }, label: 'Inbox', sub: 'What was sent to you: Claude conversations and budget plans' },
   { to: { view: 'settings' }, label: 'Settings', sub: 'Your bank, sharing, personal info, important dates' },
 ];
 
@@ -46,11 +47,11 @@ function UpcomingDates() {
 /** Everything that isn't a tab. */
 export default function MoreView() {
   const { user, signOut } = useAuth();
-  const { partner: readOnly, sharing } = useUserData();
+  const { partner: readOnly, sharing, peerUid } = useUserData();
   return (
     <>
       <ul className="nav-list card">
-        {(readOnly ? PARTNER_LINKS : LINKS.filter((l) => l.to.view !== 'inbox' || !!sharing?.partnerEmail)).map((l) => (
+        {(readOnly ? PARTNER_LINKS : LINKS.filter((l) => l.to.view !== 'inbox' || !!sharing?.partnerEmail || !!peerUid)).map((l) => (
           <li key={l.label}>
             <a href={href(l.to)}>
               <span>

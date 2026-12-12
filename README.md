@@ -46,7 +46,7 @@ Anyone can sign in with Google, so the functions only serve the accounts in **`A
 - **Yours alone:** hours, schedules, pay rate, taxes and payslips.
 - **Notifications** for both: each turns them on for their own phone (Settings → Notifications) with their own switches and quiet hours. Hers are worked out from the household (her bank plus your shared copy); she doesn't get missed punches, schedule running out or "from your partner". Her app has Home, Money, Paychecks (your next paychecks, the year, your upcoming shifts) and More, with no Work tab.
 - **Household numbers:** free until payday, the monthly plan, cash flow and spending count both people's visible accounts and income, until your next paycheck. Claude plans with both incomes and every account the asker can see, saying whose money each step uses.
-- **Sending things:** she can send you any Ask Claude reply or a budget plan for a second look (your Inbox: apply categories one by one or all, or reject).
+- **Sending things, both ways:** either of you can send the other an Ask Claude reply, a whole conversation or the messages you pick (Share in Ask Claude), or a budget plan for a second look. It lands in the other's Inbox (More, a card on Home, and a "From your partner" notification); budget plans can be applied category by category or rejected, and the sender sees what happened on their Money tab. The rest of each person's chats stays private.
 - `firestore.rules`: she writes the shared budget and bank settings and her own data; reads your pay, schedule, days and cash receipts; you read her shared copy and cash receipts. Stop sharing removes her from the household at once.
 
 ## Notifications (`src/engine/alerts.ts`, `functions/notify.js`)

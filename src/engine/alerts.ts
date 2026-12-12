@@ -48,7 +48,7 @@ export const ALERT_TYPES: { type: AlertType; label: string; hint: string; ownerO
   { type: 'importantDate', label: 'Important dates', hint: 'Three paychecks before a date with an amount, to start setting money aside' },
   { type: 'bankProblem', label: 'Bank connection problems', hint: "When SimpleFIN stops working or hasn't refreshed in two days" },
   { type: 'doubleCharge', label: 'Possible double charges', hint: 'Two identical charges of $20 or more from one place within a day' },
-  { type: 'partnerMessage', label: 'From your partner', hint: 'When she sends you something from Ask Claude, or a budget plan to review', ownerOnly: true },
+  { type: 'partnerMessage', label: 'From your partner', hint: 'When they send you something from Ask Claude, or a budget plan to review' },
 ];
 
 export interface NotifyPrefs {
@@ -109,7 +109,7 @@ export interface UserSnapshot {
   receipts: LooseReceipt[];
   /** Saved days covering dayRange(today), by date. */
   days: Map<string, DayRecord>;
-  /** New things a partner sent (users/{uid}/inbox, status new). */
+  /** New things the other person sent (users/{uid}/inbox, status new). */
   inbox?: { id: string; kind: string; fromName: string }[];
 }
 
@@ -181,7 +181,7 @@ export function alertsFor(data: UserSnapshot, ms: number, timeZone: string): Ale
     ...(data.inbox ?? []).map((x): Alert => ({
       type: 'partnerMessage',
       key: `inbox:${x.id}`,
-      title: x.kind === 'budget' ? `${x.fromName || 'Your partner'} sent a budget plan` : `${x.fromName || 'Your partner'} sent you something from Ask Claude`,
+      title: x.kind === 'budget' ? `${x.fromName || 'Your partner'} sent a budget plan` : x.kind === 'chat' ? `${x.fromName || 'Your partner'} shared an Ask Claude conversation` : `${x.fromName || 'Your partner'} sent you something from Ask Claude`,
       body: x.kind === 'budget' ? 'Review it and apply the categories you agree with.' : 'Tap to read it.',
       url: '#/inbox',
     })),

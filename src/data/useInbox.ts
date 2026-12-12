@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { watchInbox, type InboxItem } from './inbox';
 import { useUserData } from './userData';
 
-/** The owner's live inbox: what their partner sent (src/data/inbox.ts). Nothing for a partner. */
+/** This person's live inbox: what the other person sent them (src/data/inbox.ts). */
 export function useInbox(): InboxItem[] | null {
-  const { uid, partner: readOnly } = useUserData();
+  const { selfUid } = useUserData();
   const [items, setItems] = useState<InboxItem[] | null>(null);
-  useEffect(() => (readOnly ? undefined : watchInbox(uid, setItems, (e) => console.error('inbox', e))), [uid, readOnly]);
+  useEffect(() => watchInbox(selfUid, setItems, (e) => console.error('inbox', e)), [selfUid]);
   return items;
 }

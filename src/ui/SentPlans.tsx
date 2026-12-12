@@ -8,7 +8,7 @@ const day = (ms: number) => (ms ? new Date(ms).toLocaleDateString('en-US', { mon
 
 /** What happened to a sent item, in a few words. */
 function outcome(x: InboxItem, owner: string): string {
-  if (x.kind === 'note') return x.status === 'new' ? 'Not read yet' : `${owner} read it`;
+  if (x.kind !== 'budget') return x.status === 'new' ? 'Not read yet' : `${owner} read it`;
   const n = Object.keys(x.budgets ?? {}).length;
   switch (x.status) {
     case 'applied': return 'Applied';
@@ -19,11 +19,11 @@ function outcome(x: InboxItem, owner: string): string {
   }
 }
 
-/** A partner's sent budget plans and Claude replies, with whether the owner applied or read them. */
+/** What this person sent the other (budget plans, Claude replies and conversations), with whether it was read or applied. */
 export default function SentPlans() {
-  const { uid, selfUid, ownerName } = useUserData();
+  const { peerUid, selfUid, peerName: ownerName } = useUserData();
   const [items, setItems] = useState<InboxItem[] | null>(null);
-  useEffect(() => watchSent(uid, selfUid, setItems, (e) => console.error('sent items', e)), [uid, selfUid]);
+  useEffect(() => (peerUid ? watchSent(peerUid, selfUid, setItems, (e) => console.error('sent items', e)) : undefined), [peerUid, selfUid]);
   if (!items?.length) return null;
   const plans = items.filter((x) => x.kind === 'budget');
   return (
@@ -33,7 +33,7 @@ export default function SentPlans() {
           <li key={x.id}>
             <span className="flow-main">
               <span className="flow-label">
-                {x.kind === 'budget' ? `Budget plan · ${money(Object.values(x.budgets ?? {}).reduce((s, v) => s + v, 0))} a month` : `“${x.text.slice(0, 70)}${x.text.length > 70 ? '…' : ''}”`}
+                {x.kind === 'budget' ? `Budget plan · ${money(Object.values(x.budgets ?? {}).reduce((s, v) => s + v, 0))} a month` : x.kind === 'chat' ? `Conversation · ${x.turns.length} message${x.turns.length === 1 ? '' : 's'}` : `“${x.text.slice(0, 70)}${x.text.length > 70 ? '…' : ''}”`}
               </span>
               <span className="muted small">{day(x.created)} · {outcome(x, ownerName)}</span>
             </span>
